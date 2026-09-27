@@ -39,7 +39,11 @@ fi
 git -C "$ROOT" config core.hooksPath tools/hooks && echo "Git hook enabled (declared projects)"
 # Link to the template: `git clone` records the source address (« origin »); a push would send the
 # user's memory there. Removed outright if it points to a continuum-starter repository; a link to another one (theirs) is kept.
-if u=$(git -C "$ROOT" remote get-url origin 2>/dev/null); then
+# Also kept in a Claude Code cloud container (CLAUDE_CODE_REMOTE: disposable, nothing survives without a remote)
+# and on request (CONTINUUM_KEEP_ORIGIN=1: developing the template itself).
+if [ -n "${CLAUDE_CODE_REMOTE:-}" ] || [ -n "${CONTINUUM_KEEP_ORIGIN:-}" ]; then
+  git -C "$ROOT" remote get-url origin >/dev/null 2>&1 && echo "origin link kept (cloud container or CONTINUUM_KEEP_ORIGIN)"
+elif u=$(git -C "$ROOT" remote get-url origin 2>/dev/null); then
   case $(printf '%s' "$u" | tr 'A-Z' 'a-z') in
     *continuum-starter|*continuum-starter.git|*continuum-starter/)
       git -C "$ROOT" remote remove origin && echo "Link to the online template removed ($u): nothing from here can go there" ;;

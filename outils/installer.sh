@@ -36,7 +36,11 @@ fi
 git -C "$RACINE" config core.hooksPath outils/hooks && echo "Hook git activé (projets déclarés)"
 # Lien vers le gabarit : `git clone` enregistre l'adresse d'origine (« origin ») ; un push y enverrait la mémoire de
 # l'utilisateur. Coupé d'office s'il pointe vers un dépôt continuum-starter ; un lien vers un autre dépôt (le sien) est laissé.
-if u=$(git -C "$RACINE" remote get-url origin 2>/dev/null); then
+# Gardé aussi dans un conteneur Claude Code cloud (CLAUDE_CODE_REMOTE : jetable, sans remote rien ne survit)
+# et sur demande (CONTINUUM_GARDER_ORIGIN=1 : développement du gabarit lui-même).
+if [ -n "${CLAUDE_CODE_REMOTE:-}" ] || [ -n "${CONTINUUM_GARDER_ORIGIN:-}" ]; then
+  git -C "$RACINE" remote get-url origin >/dev/null 2>&1 && echo "Lien origin gardé (conteneur cloud ou CONTINUUM_GARDER_ORIGIN)"
+elif u=$(git -C "$RACINE" remote get-url origin 2>/dev/null); then
   case $(printf '%s' "$u" | tr 'A-Z' 'a-z') in
     *continuum-starter|*continuum-starter.git|*continuum-starter/)
       git -C "$RACINE" remote remove origin && echo "Lien vers le gabarit en ligne retiré ($u) : rien d'ici ne peut y partir" ;;

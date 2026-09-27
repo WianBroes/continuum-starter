@@ -7,7 +7,7 @@
    - Windows, agent dont le shell est PowerShell : **jamais `bash` tout court** (sous Windows, ce peut être le bash de WSL, un autre système). Passer par le Git Bash de Git for Windows :
      `& (Join-Path (Resolve-Path "$(git --exec-path)/../../..") 'bin\bash.exe') outils/installer.sh`
 
-   L'installeur détecte l'OS et charge sa couche (`outils/os/<os>.sh`), vérifie les dépendances, crée le dépôt git local s'il manque (et une identité git propre au dépôt si aucune n'existe), active le hook des projets, coupe le lien vers le gabarit en ligne s'il existe (`origin` d'un `git clone` pointant vers un dépôt continuum-starter — un lien vers un autre dépôt est laissé), crée sous Windows `continuum.cmd` (point d'entrée pour les agents sous PowerShell/cmd), lance la suite de tests, puis écrit `.continuum/installe`.
+   L'installeur détecte l'OS et charge sa couche (`outils/os/<os>.sh`), vérifie les dépendances, crée le dépôt git local s'il manque (et une identité git propre au dépôt si aucune n'existe), active le hook des projets, coupe le lien vers le gabarit en ligne s'il existe (`origin` d'un `git clone` pointant vers un dépôt continuum-starter — un lien vers un autre dépôt est laissé ; gardé aussi dans un conteneur Claude Code cloud, où rien ne survit sans lui, ou avec `CONTINUUM_GARDER_ORIGIN=1`), crée sous Windows `continuum.cmd` (point d'entrée pour les agents sous PowerShell/cmd), lance la suite de tests, puis écrit `.continuum/installe`.
 
 2. **Selon le résultat** :
    - « Installation validée » → dire à l'utilisateur **une ligne** (« Continuum est installé sur cette machine (macOS), tout fonctionne ») et reprendre le démarrage (`AGENTS.md` §1.2).

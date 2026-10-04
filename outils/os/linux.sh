@@ -37,9 +37,16 @@ CWD_SUPPORTE=1
 pids_nommes() { pgrep -x "$1"; }
 cwd_de() { readlink "/proc/$1/cwd" 2>/dev/null; }
 
-# Pane du terminal multiplexé (herdr, sinon tmux) où tourne ce process, lu dans son environnement. Vide si aucun.
+# Variable d'environnement d'un autre process (même utilisateur). Vide si illisible.
+env_de() { { tr '\0' '\n' < "/proc/$1/environ" | sed -n "s/^$2=//p" | head -1; } 2>/dev/null || true; }
+
+# Pane du terminal multiplexé où tourne ce process, lu dans son environnement : herdr, tmux (%N),
+# cmux (cmux:<surface>), zellij (zellij:<n>), screen (screen:<fenêtre>). Vide si aucun.
 pane_de() {
-  local env
-  env=$(tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null) || return 0
-  { sed -n 's/^HERDR_PANE_ID=//p' <<< "$env" | grep . || sed -n 's/^TMUX_PANE=//p' <<< "$env"; } | head -1
+  local v
+  v=$(env_de "$1" HERDR_PANE_ID); [ -z "$v" ] || { echo "$v"; return; }
+  v=$(env_de "$1" TMUX_PANE); [ -z "$v" ] || { echo "$v"; return; }
+  v=$(env_de "$1" CMUX_SURFACE_ID); [ -z "$v" ] || { echo "cmux:$v"; return; }
+  v=$(env_de "$1" ZELLIJ_PANE_ID); [ -z "$v" ] || { echo "zellij:$v"; return; }
+  v=$(env_de "$1" STY); [ -z "$v" ] || echo "screen:$v"
 }

@@ -8,20 +8,9 @@ The tools' native channels (messages between two sessions of the same tool) don'
 
 `sessions/open/<recipient-id>/inbox/` — created with the session folder. Possible recipients: `bash tools/session.sh status`.
 
-**Send**: write the message in **your own** session folder, then move it (`mv`, atomic) into the recipient's `inbox/` — never write directly in someone else's folder. Name: `<YYYY-MM-DD>_<HH-MM>_from-<sender-id>.md`. Content:
+**Send**: `bash tools/session.sh send <recipient-id> "<text>"`. The tool writes the message in **your own** session folder, then moves it (`mv`, atomic) into the recipient's `inbox/` — never a direct write in someone else's folder; name `<YYYY-MM-DD>_<HH-MM-SS>-<n>_from-<sender-id>.md`, header `from:` / `timestamp:`, text intact (backticks, `$`, `%`). Recipient absent from `open/` (closed in the meantime) → the message stays with the sender (`…_undelivered-to-<id>.md`) and the tool says so: tell the user if it matters.
 
-```
----
-from: <agent> — <session id>
-timestamp: YYYY-MM-DD HH:MM
----
-
-<message>
-```
-
-Recipient closed in the meantime (the move fails) → the message stays in your own folder; tell the user if it matters.
-
-**Receive**: look at your `inbox/` at each log entry (`AGENTS.md` §2) — never busy-waiting. After reading, move the file into `inbox/read/`. The mailbox follows the folder all the way to `sealed/`: the history of the exchanges stays with the session.
+**Receive**: `session.sh status` (hence `open`) shows `Unread messages: N`; `session.sh close` warns if some remain. `bash tools/session.sh messages` shows the content, moves each message to `inbox/read/` (never deleted) and **drops a read receipt** (`…_receipt-from-<recipient>.md`, field `receipt: <file read>`) into the sender's inbox if still open. A receipt does not call for another. The mailbox follows the folder all the way to `sealed/`: the history of the exchanges stays with the session. Never busy-waiting.
 
 ## Direct channel (urgent, optional)
 

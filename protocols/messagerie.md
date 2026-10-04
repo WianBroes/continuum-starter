@@ -8,20 +8,9 @@ Les canaux natifs des outils (messages entre deux sessions du même outil) ne se
 
 `sessions/open/<id-destinataire>/inbox/` — créé avec le dossier de session. Destinataires possibles : `bash outils/session.sh etat`.
 
-**Envoyer** : écrire le message dans **son propre** dossier de session, puis le déplacer (`mv`, atomique) dans l'`inbox/` du destinataire — jamais d'écriture directe dans le dossier d'un autre. Nom : `<AAAA-MM-JJ>_<HH-MM>_de-<id-expéditeur>.md`. Contenu :
+**Envoyer** : `bash outils/session.sh envoyer <id-destinataire> "<texte>"`. L'outil écrit le message dans **son propre** dossier de session, puis le déplace (`mv`, atomique) dans l'`inbox/` du destinataire — jamais d'écriture directe dans le dossier d'un autre ; nom `<AAAA-MM-JJ>_<HH-MM-SS>-<n>_de-<id-expéditeur>.md`, en-tête `de:` / `horodatage:`, texte intact (accents graves, `$`, `%`). Destinataire absent de `open/` (clos entre-temps) → le message reste chez l'expéditeur (`…_non-livre-vers-<id>.md`) et l'outil le dit : le signaler à l'utilisateur si c'est important.
 
-```
----
-de: <agent> — <id de session>
-horodatage: AAAA-MM-JJ HH:MM
----
-
-<message>
-```
-
-Destinataire clos entre-temps (le déplacement échoue) → le message reste dans son propre dossier ; le signaler à l'utilisateur si c'est important.
-
-**Recevoir** : regarder son `inbox/` à chaque entrée de journal (`AGENTS.md` §2) — jamais d'attente active. Après lecture, déplacer le fichier dans `inbox/lu/`. La boîte suit le dossier jusqu'à `sealed/` : l'historique des échanges reste avec la session.
+**Recevoir** : `session.sh etat` (donc `ouvrir`) affiche `Messages non lus : N` ; `session.sh clore` prévient s'il en reste. `bash outils/session.sh messages` affiche le contenu, range chaque message dans `inbox/lu/` (jamais supprimé) et **dépose un accusé de lecture** (`…_accuse-de-<destinataire>.md`, champ `accuse: <fichier lu>`) dans l'inbox de l'expéditeur s'il est encore ouvert. Un accusé n'en appelle pas un autre. La boîte suit le dossier jusqu'à `sealed/` : l'historique des échanges reste avec la session. Jamais d'attente active.
 
 ## Canal direct (urgent, facultatif)
 

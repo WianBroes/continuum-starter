@@ -4,10 +4,14 @@
 #   session.sh status                   who is open (alive/dead/uncertain), on what, merges pending
 #   session.sh me                       id of my open session (found by fingerprint)
 #   session.sh work <NN_Project>        declares a project I am working on (read by the pre-commit hook)
+#   session.sh journal <type> <text>    adds a log entry (time and text written as they are)
+#   session.sh send <id> <text>         message to another open session; session.sh messages: read (read receipt)
+#   session.sh env                      detected environment (OS, Termux, panes, tools) and remarks
 #   session.sh close                    closes my session (open → closed) then runs the merge
 #   session.sh lock take|release        lock for shared writes, for a rewrite by hand
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 
 MY_PID=$(harness_pid) || { echo "Harness PID not found (set CONTINUUM_PID)" >&2; exit 1; }
 MY_FP=$(fingerprint "$MY_PID")
@@ -38,10 +42,96 @@ most_recent() {
 }
 
 # close_orphan <id> <reason> — certainly dead: closed without asking (protocols/orphans.md)
+# The mv comes first: it is atomic, so only one concurrent `open` can close this folder. Writing the note
+# before moving left a race: two simultaneous `open`s aimed at the same stale folder, the second wrote into
+# a file already moved, and `set -e` killed it before it had created its own session.
 close_orphan() {
-  local f=$SESSIONS/open/$1/SESSION.md
-  printf '\n## End\n\n> Closed after the fact on %s by pid %s — %s.\nend: %s\n' "$(now)" "$MY_PID" "$2" "$(now)" >> "$f"
-  if mv "$SESSIONS/open/$1" "$SESSIONS/closed/$1" 2>/dev/null; then echo "  closed (orphan): $1 — $2"; fi
+  local src=$SESSIONS/open/$1 dst=$SESSIONS/closed/$1
+  mv "$src" "$dst" 2>/dev/null || return 0
+  printf '\n## End\n\n> Closed after the fact on %s by pid %s — %s.\nend: %s\n' "$(now)" "$MY_PID" "$2" "$(now)" >> "$dst/SESSION.md"
+  echo "  closed (orphan): $1 — $2"
+  cmux_status "$1" ""   # its status in the cmux sidebar does not outlive it
+}
+
+# parent_conversation <pid> — original conversation if this process is a conversation fork
+# (`--fork-session --resume <…>/<id>.jsonl`, Claude Code moved to the background), empty otherwise. The fork
+# carries a new conversation identifier and the parent stays alive: Continuum sees two distinct agents.
+parent_conversation() {
+  local a r
+  a=$(tr '\0' '\n' < "/proc/$1/cmdline" 2>/dev/null) || return 0
+  grep -qxF -- '--fork-session' <<< "$a" || return 0
+  r=$(grep -xF -A1 -- '--resume' <<< "$a" | sed -n 2p); r=${r##*/}; echo "${r%.jsonl}"
+}
+# report_fork — tells the agent (hence the user) it is a fork and of which folder; changes no behaviour
+report_fork() {
+  local parent d
+  parent=$(parent_conversation "$MY_PID"); [ -n "$parent" ] || return 0
+  d=$(grep -lsxF "conversation: $parent" "$SESSIONS"/open/*/SESSION.md | head -1) || true
+  if [ -n "$d" ]; then d=$(basename "$(dirname "$d")")
+    echo "WARNING: this process is a fork of conversation $parent (folder $d, $(liveness "$(field fingerprint "$SESSIONS/open/$d/SESSION.md")")). The hook will see two distinct agents: tell the user before writing in a project declared by $d."
+  else
+    echo "WARNING: this process is a fork of conversation $parent (no open folder carries it)."
+  fi
+}
+
+# --- Messaging (protocols/messaging.md): atomic send, read, read receipt ------
+msg_stamp() { printf '%s-%04d' "$(date '+%F_%H-%M-%S')" "$RANDOM"; }
+# unread <id> — number of files waiting in inbox/ (receipts included)
+unread() { find "$SESSIONS/open/$1/inbox" -maxdepth 1 -type f -name '*.md' 2>/dev/null | wc -l | tr -d ' '; }
+# send_message <recipient-id> <text> — written in one's own folder, then mv (atomic) into the recipient's inbox;
+# recipient absent from open/ → the message stays with the sender, reported (never silently lost)
+send_message() {
+  local me dest=${1:-} text=${2:-} name f
+  me=$(my_folder) || { echo "no open session for this process" >&2; return 1; }
+  [ -n "$dest" ] && [ -n "$text" ] || { echo "usage: session.sh send <recipient-id> <text>" >&2; return 1; }
+  name=$(msg_stamp)_from-$me.md; f=$SESSIONS/open/$me/$name
+  printf -- '---\nfrom: %s — %s\ntimestamp: %s\n---\n\n%s\n' "$(field harness "$SESSIONS/open/$me/SESSION.md")" "$me" "$(now)" "$text" > "$f"
+  if [ -d "$SESSIONS/open/$dest/inbox" ] && mv "$f" "$SESSIONS/open/$dest/inbox/$name" 2>/dev/null; then
+    echo "message sent to $dest ($name) — the read receipt will arrive in your inbox"
+  else
+    mv "$f" "$SESSIONS/open/$me/${name%_from-*}_undelivered-to-$dest.md"
+    echo "recipient absent from open/ ($dest): message kept in your folder (…_undelivered-to-$dest.md), tell the user if important" >&2
+    return 1
+  fi
+}
+# read_messages — reads the inbox (content shown), moves read ones to inbox/read/, drops a receipt with the sender
+read_messages() {
+  local me ib m b from ack n=0
+  me=$(my_folder) || { echo "no open session for this process" >&2; return 1; }
+  ib=$SESSIONS/open/$me/inbox; mkdir -p "$ib/read"
+  for m in "$ib"/*.md; do
+    [ -f "$m" ] || continue
+    b=$(basename "$m"); n=$((n+1))
+    printf '=== %s\n' "$b"; cat "$m"; echo
+    mv "$m" "$ib/read/$b"
+    case $b in *_receipt-from-*) continue ;; esac     # a receipt does not call for another
+    from=${b##*_from-}; from=${from%.md}
+    ack=$(msg_stamp)_receipt-from-$me.md
+    if [ -d "$SESSIONS/open/$from/inbox" ]; then
+      printf -- '---\nfrom: %s\ntimestamp: %s\nreceipt: %s\n---\n\nRead by %s.\n' "$me" "$(now)" "$b" "$me" > "$SESSIONS/open/$me/$ack"
+      mv "$SESSIONS/open/$me/$ack" "$SESSIONS/open/$from/inbox/$ack" 2>/dev/null || { rm -f "$SESSIONS/open/$me/$ack"; echo "(sender $from gone: no receipt)"; }
+    else
+      echo "(sender $from absent from open/: no receipt)"
+    fi
+  done
+  [ "$n" -gt 0 ] || echo "No unread messages."
+}
+
+# --- cmux sidebar: my Continuum status, permanently visible. Without cmux: nothing. ------
+# cmux_status <id> <text> — empty text: removes the status.
+cmux_status() {
+  local c=${CONTINUUM_CMUX:-cmux} surf ws sock
+  surf=$(env_of "$MY_PID" CMUX_SURFACE_ID); [ -n "$surf" ] && command -v "$c" >/dev/null || return 0
+  sock=$(env_of "$MY_PID" CMUX_SOCKET_PATH); ws=$(env_of "$MY_PID" CMUX_WORKSPACE_ID)
+  [ -n "$ws" ] || ws=$(timeout 3 "$c" ${sock:+--socket "$sock"} --json list-surfaces 2>/dev/null |
+    awk -v s="$surf" '/"uuid"/ {u = index($0, s) > 0} u && /"workspace_uuid"/ {sub(/.*: *"/, ""); sub(/".*/, ""); print; exit}') || true
+  [ -n "$ws" ] || return 0
+  if [ -n "$2" ]; then
+    timeout 3 "$c" ${sock:+--socket "$sock"} set-status "continuum-$1" "$2" --icon emblem-system-symbolic --workspace "$ws" >/dev/null 2>&1 || true
+  else
+    timeout 3 "$c" ${sock:+--socket "$sock"} clear-status "continuum-$1" --workspace "$ws" >/dev/null 2>&1 || true
+  fi
+  return 0
 }
 
 # Harnesses active on this machine whose working directory is in the vault
@@ -56,10 +146,18 @@ KNOWN_HARNESSES=${CONTINUUM_HARNESSES:-claude|pi|codex|opencode|gemini|aider|her
 # alone is not enough. Without herdr (or without integration, or outside Linux): no id, no
 # resuming — the folder is closed « harness dead » as before.
 
-# conversation <pid> — identifier of the conversation this process carries (via herdr), empty if unknown
+# conversation <pid> — identifier of the conversation this process carries (via herdr or cmux), empty if unknown
 conversation() {
   local pane
   pane=$(pane_of "$1"); [ -n "$pane" ] || return 0
+  if [ "${pane#cmux:}" != "$pane" ]; then
+    # cmux: its hooks (`cmux hooks setup claude|pi`) write the conversation identifier on the surface
+    local sock; sock=$(env_of "$1" CMUX_SOCKET_PATH)
+    command -v "${CONTINUUM_CMUX:-cmux}" >/dev/null || return 0
+    { timeout 3 "${CONTINUUM_CMUX:-cmux}" ${sock:+--socket "$sock"} --json surface resume show --surface "${pane#cmux:}" 2>/dev/null |
+        sed -n 's/.*"checkpoint_id": *"\([^"]*\)".*/\1/p' | head -1; } || true
+    return 0
+  fi
   command -v "${CONTINUUM_HERDR:-herdr}" >/dev/null || return 0
   { timeout 3 "${CONTINUUM_HERDR:-herdr}" agent get "$pane" 2>/dev/null |
       grep -o '"agent_session":{[^}]*}' | sed -n 's/.*"value":"\([^"]*\)".*/\1/p' | head -1; } || true
@@ -102,8 +200,12 @@ resume() {
   d=$(dirname "$f"); id=$(basename "$d")
   # no sed -i (options differ between GNU and BSD)
   sed "s|^fingerprint: .*|fingerprint: $(fingerprint "$p")|" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-  printf '\n> Resumed on %s by pid %s — conversation %s still running in pid %s (machine rebooted): folder attached to the resumed process.\n' \
-    "$(now)" "$MY_PID" "$conv" "$p" >> "$f"
+  # note in the log, before the closing sections: otherwise the merge copies it along with the last one
+  NOTE=$(printf '> Resumed on %s by pid %s — conversation %s still running in pid %s (fingerprint changed: machine or multiplexer restarted): folder attached to the resumed process.' \
+      "$(now)" "$MY_PID" "$conv" "$p") awk '
+    !done && /^## (For BASE|Durable facts|Feedback|STATUS \+|Learned)$/ { print ENVIRON["NOTE"]; print ""; done=1 }
+    { print }
+    END { if (!done) { print ""; print ENVIRON["NOTE"] } }' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
   case $d in
     "$SESSIONS"/closed/*) mv "$d" "$SESSIONS/open/$id" 2>/dev/null && echo "  reopened (resumed conversation): $id — pid $p" ;;
     *) echo "  resumed (resumed conversation): $id — pid $p" ;;
@@ -158,13 +260,18 @@ status() {
   echo "Open sessions:"
   for d in "$SESSIONS"/open/*/; do
     [ -d "$d" ] || continue
-    id=$(basename "$d"); f=$d/SESSION.md; fp=$(field fingerprint "$f")
+    id=$(basename "$d"); f=$d/SESSION.md
+    # folder without SESSION.md (interrupted creation, manual move): not a session
+    [ -f "$f" ] || { printf '  %-45s %s\n' "$id" "folder without SESSION.md (leftover, to delete)"; continue; }
+    fp=$(field fingerprint "$f")
     if [ "$fp" = "$MY_FP" ]; then v=me; else v=$(liveness "$fp"); fi
     printf '  %-45s %-9s %s | working on: %s | last activity: %s\n' "$id" "$v" \
       "$(field harness "$f")" "$(grep '^working_on:' "$f" | cut -d' ' -f2- | sort -u | paste -sd' ' -)" \
       "$(file_date "$f")"
   done
   without_folder
+  local mine; mine=$(my_folder 2>/dev/null) && [ "$(unread "$mine")" -gt 0 ] &&
+    echo "Unread messages: $(unread "$mine")  → bash tools/session.sh messages (reads, files, sends the receipt)"
   echo "Waiting for merge (closed/): $(find "$SESSIONS/closed" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
   [ -d "$LOCK" ] && echo "Lock held: $(field label "$LOCK/owner") ($(field fingerprint "$LOCK/owner"))"
   return 0
@@ -201,7 +308,8 @@ tip() {
 }
 
 open_session() {
-  local harness=${1:?usage: session.sh open <harness> [model]} model=${2:-} d id fp pane suffix follows kept= n=1
+  local harness=${1:?usage: session.sh open <harness> [model]} model=${2:-} d id fp pane mx suffix follows carried kept= n=1
+  report_fork
   echo "Checking open folders:"
   # first the conversations resumed after a reboot (mine included): attached, not closed
   resume_all
@@ -220,6 +328,7 @@ open_session() {
   done
   if [ -n "$kept" ]; then
     echo "Session resumed: $kept (same conversation, folder kept)"
+    cmux_status "$kept" "Continuum: $kept"
     status; to_consolidate; pending_update
     return 0
   fi
@@ -229,7 +338,18 @@ open_session() {
               [ -z "$MY_CONV" ] || grep -lsxF "conversation: $MY_CONV" "$SESSIONS"/closed/*/SESSION.md "$SESSIONS"/sealed/*/SESSION.md || true
             } | sort -u | most_recent)
   [ -z "$follows" ] || follows=$(basename "$(dirname "$follows")")
-  pane=${HERDR_PANE_ID:-${TMUX_PANE:-}}; pane=${pane//[:%]/}
+  # Resuming (close then reopen, /clear, reboot): work goes on where it was — the project declared by the
+  # previous session is carried over (after a /clear, the agent used to infer its project from the shell's
+  # current folder, wrong as soon as a `cd` had drifted).
+  carried=""
+  if [ -n "$follows" ]; then
+    for d in "$SESSIONS/closed/$follows" "$SESSIONS/sealed/$follows"; do
+      [ -f "$d/SESSION.md" ] && { carried=$(grep '^working_on:' "$d/SESSION.md" | sort -u || true); break; }
+    done
+  fi
+  mx=$(current_multiplexer)
+  # pane id usable in a folder name: herdr, tmux, zellij (numeric); cmux (uuid), screen: no
+  case ${mx%% *} in herdr|tmux|zellij) pane=${mx#* }; pane=${pane//[:%]/} ;; *) pane="" ;; esac
   suffix=${pane:-p$MY_PID}
   id="$(date +%F_%H-%M)_${harness}-${suffix}"
   while [ -e "$SESSIONS/open/$id" ] || [ -e "$SESSIONS/closed/$id" ] || [ -e "$SESSIONS/sealed/$id" ]; do
@@ -243,17 +363,22 @@ open_session() {
 start: $(now)
 harness: $harness
 model: $model
-pane: ${HERDR_PANE_ID:-${TMUX_PANE:-none}}
+pane: $(current_pane)
+environment: $(environment_summary)
 fingerprint: $MY_FP
 conversation: $MY_CONV
 follows: $follows
-
+${carried:+$carried
+}
 ## Log
 
 EOF
   mv "$SESSIONS/.creating-$id" "$SESSIONS/open/$id"
   echo "Session opened: $id"
+  cmux_status "$id" "Continuum: $id"
+  echo "Environment: $(environment_summary) — details: bash tools/session.sh env"
   [ -z "$follows" ] || echo "Resuming after close: follows $follows (without « ## For BASE », no BASE entry)"
+  [ -z "$carried" ] || echo "The previous session was working on: $(cut -d' ' -f2- <<< "$carried" | paste -sd' ' -) — declaration carried over; if the request has changed, tell the user and declare the right project (bash tools/session.sh work NN_Project)."
   status
   to_consolidate
   pending_update
@@ -263,16 +388,35 @@ EOF
 case ${1:-} in
   open) shift; open_session "$@" ;;
   status) status ;;
+  env) environment_detail ;;
+  send) shift; send_message "$@" ;;
+  messages) read_messages ;;
+  journal)
+    # journal <type> <text> — the tool writes the time and the text as they are (no echo/printf by hand:
+    # backticks, $ and % were eaten there; times typed from memory were sometimes wrong). The entry goes
+    # before the closing sections if they already exist: otherwise the merge would copy them along.
+    id=$(my_folder) || { echo "no open session for this process" >&2; exit 1; }
+    [ -n "${2:-}" ] && [ -n "${3:-}" ] || { echo "usage: session.sh journal <type> <text>  (type: incident, success, gap, lesson, fact, effect…)" >&2; exit 1; }
+    f=$SESSIONS/open/$id/SESSION.md
+    line=$(printf '**[%s]** [%s] — %s' "$(date '+%F %H:%M')" "$2" "$3")
+    # ENVIRON and not -v: awk -v interprets the \ of the text
+    LINE=$line awk '
+      !done && /^## (For BASE|Durable facts|Feedback|STATUS \+|Learned|End)$/ { print ENVIRON["LINE"]; print ""; done=1 }
+      { print }
+      END { if (!done) print ENVIRON["LINE"] }' "$f" > "$f.tmp" && mv "$f.tmp" "$f" ;;
   me) my_folder || { echo "no open session for this process" >&2; exit 1; } ;;
   work)
     id=$(my_folder) || { echo "no open session for this process" >&2; exit 1; }
-    echo "working_on: ${2:?usage: session.sh work <NN_Project>}" >> "$SESSIONS/open/$id/SESSION.md" ;;
+    echo "working_on: ${2:?usage: session.sh work <NN_Project>}" >> "$SESSIONS/open/$id/SESSION.md"
+    cmux_status "$id" "Continuum: $id · $(grep '^working_on:' "$SESSIONS/open/$id/SESSION.md" | cut -d' ' -f2- | sort -u | paste -sd' ' -)" ;;
   close)
     id=$(my_folder) || { echo "no open session for this process" >&2; exit 1; }
+    [ "$(unread "$id")" -eq 0 ] || echo "WARNING: $(unread "$id") unread message(s) in your inbox — they will stay unread in sealed/ (bash tools/session.sh messages)" >&2
     # separate section: otherwise « end: » would fall into the last closing section (→ BASE, DIRECTIVES)
     printf '\n## End\n\nend: %s\n' "$(now)" >> "$SESSIONS/open/$id/SESSION.md"
     mv "$SESSIONS/open/$id" "$SESSIONS/closed/$id"
     echo "Session closed: $id"
+    cmux_status "$id" ""
     "$(dirname "${BASH_SOURCE[0]}")/consolidate.sh"
     to_consolidate ;;   # threshold reached → the agent runs the loop now (AGENTS.md §3)
   lock)
@@ -281,5 +425,5 @@ case ${1:-} in
       release) lock_release "$MY_PID" && echo "lock released" ;;
       *) echo "usage: session.sh lock take|release" >&2; exit 1 ;;
     esac ;;
-  *) sed -n '2,9p' "${BASH_SOURCE[0]}"; exit 1 ;;
+  *) sed -n '2,12p' "${BASH_SOURCE[0]}"; exit 1 ;;
 esac

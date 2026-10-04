@@ -8,14 +8,23 @@ LOCK=$ROOT/.lock
 LOCK_TTL=${CONTINUUM_LOCK_TTL:-900}          # seconds before a lock expires
 LOCK_WAIT=${CONTINUUM_LOCK_WAIT:-30}         # max seconds to wait for it
 
-case $(uname -s) in
-  Linux) CONTINUUM_OS=linux ;;
-  Darwin) CONTINUUM_OS=macos ;;
-  MINGW*|MSYS*|CYGWIN*) CONTINUUM_OS=windows ;;
-  *) echo "Continuum: unsupported OS ($(uname -s)) — see protocols/installation.md" >&2; exit 1 ;;
-esac
+# Android (Termux, or proot on Android): Linux kernel, but restricted /proc, no /bin, no systemd →
+# its own layer (tools/os/android.sh). CONTINUUM_FORCE_OS forces the choice (tests).
+detect_os() {
+  case $(uname -s) in
+    Linux)
+      if [ -n "${TERMUX_VERSION:-}" ] || [ "$(uname -o 2>/dev/null)" = Android ] ||
+         case ${PREFIX:-} in */com.termux/*) true ;; *) false ;; esac ||
+         case $(uname -r) in *[Aa]ndroid*) true ;; *) false ;; esac; then echo android; else echo linux; fi ;;
+    Darwin) echo macos ;;
+    MINGW*|MSYS*|CYGWIN*) echo windows ;;
+    *) echo unknown ;;
+  esac
+}
+CONTINUUM_OS=${CONTINUUM_FORCE_OS:-$(detect_os)}
+[ -f "$ROOT/tools/os/$CONTINUUM_OS.sh" ] || { echo "Continuum: unsupported OS ($(uname -s)) — see protocols/installation.md" >&2; exit 1; }
 # OS layer: boot_id, starttime, zombie, my_pid, parent_chain, proc_name, mtime, file_date,
-# epoch_date, age_file, harness_update, pids_named, cwd_of, CWD_SUPPORTED, pane_of.
+# epoch_date, age_file, harness_update, pids_named, cwd_of, CWD_SUPPORTED, env_of, pane_of.
 . "$ROOT/tools/os/$CONTINUUM_OS.sh"
 
 # Harness PID: first ancestor that is neither a shell nor a launcher utility.

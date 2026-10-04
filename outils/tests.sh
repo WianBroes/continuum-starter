@@ -12,7 +12,7 @@ git -C "$V" config user.name test && git -C "$V" config user.email test@local
 mkdir -p "$V/01_Exemple" "$V/02_Autre"; echo "# Exemple" > "$V/01_Exemple/CLAUDE.md"; echo "# Autre" > "$V/02_Autre/CLAUDE.md"
 printf '\n**[2020-01-01 00:00–00:01] fixture** — JETON-FIXTURE, entrée la plus ancienne.\n' >> "$V/BASE.md"
 git -C "$V" add 01_Exemple 02_Autre BASE.md && git -C "$V" commit -q --no-verify -m fixtures
-unset HERDR_PANE_ID TMUX_PANE
+unset HERDR_PANE_ID TMUX_PANE CMUX_SURFACE_ID CMUX_WORKSPACE_ID CMUX_SOCKET_PATH ZELLIJ_PANE_ID STY TERMUX_VERSION CONTINUUM_FORCE_OS
 export CONTINUUM_VERROU_ATTENTE=30
 S=$V/sessions
 ok=0; ko=0
@@ -317,6 +317,128 @@ printf '\n## Pour BASE\n\nJETON-T21-AVANT.\n\n## Pour BASE\n\nJETON-T21-APRES.\n
 agent "$Z" clore >/dev/null
 verifie "dernière section retenue, la première ignorée" 'grep -q JETON-T21-APRES "$V/BASE.md" && ! grep -q JETON-T21-AVANT "$V/BASE.md"'
 
+
+echo "T22 — session.sh journal : heure écrite par l'outil, texte intact (accents graves, $, %), avant les sections de clôture"
+J=$(harnais); PIDS+=("$J"); agent "$J" ouvrir claude >/dev/null; JD=$S/open/$(dossier "$J")
+agent "$J" journal incident 'Utilisateur : « non » — `ls` coûte $HOME à 100% sans %s et C:\tmp' >/dev/null 2>&1
+verifie "journal : la ligne est écrite, texte tel quel (accent grave, dollar, pourcent)" 'grep -qF "[incident] — Utilisateur : « non » — \`ls\` coûte \$HOME à 100% sans %s et C:\\tmp" "$JD/SESSION.md"'
+verifie "journal : horodatage au format **[AAAA-MM-JJ HH:MM]**" 'grep -qE "^\*\*\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\]\*\* \[incident\] — " "$JD/SESSION.md"'
+printf '\n## Pour BASE\n\n- fait\n' >> "$JD/SESSION.md"
+agent "$J" journal fait 'ajoutée après la clôture' >/dev/null 2>&1
+verifie "journal : une entrée tardive passe avant « ## Pour BASE » (la fusion ne la recopie pas)" '[ "$(grep -n "ajoutée après la clôture" "$JD/SESSION.md" | cut -d: -f1)" -lt "$(grep -n "^## Pour BASE" "$JD/SESSION.md" | cut -d: -f1)" ]'
+verifie "journal sans texte : refusé" '! agent "$J" journal incident >/dev/null 2>&1'
+
+echo "T23 — messagerie : envoi, lecture, accusé de lecture, non lus signalés"
+MA=$(harnais); MB=$(harnais); PIDS+=("$MA" "$MB")
+agent "$MA" ouvrir claude >/dev/null; agent "$MB" ouvrir pi >/dev/null
+IA=$(dossier "$MA"); IB=$(dossier "$MB")
+agent "$MA" envoyer "$IB" 'Salut `B` : 100% de $HOME, C:\tmp' >/dev/null 2>&1
+verifie "envoyer : le message arrive dans l'inbox du destinataire" '[ "$(find "$S/open/$IB/inbox" -maxdepth 1 -name "*_de-$IA.md" | wc -l | tr -d " ")" = 1 ]'
+verifie "envoyer : texte intact et en-tête de" 'grep -qF "Salut \`B\` : 100% de \$HOME, C:\\tmp" "$S/open/$IB"/inbox/*_de-$IA.md && grep -q "^de: .* — $IA$" "$S/open/$IB"/inbox/*_de-$IA.md'
+verifie "non lus : le destinataire les voit dans etat" 'agent "$MB" etat | grep -q "Messages non lus : 1"'
+verifie "non lus : l'expéditeur n'en a pas" '! agent "$MA" etat | grep -q "Messages non lus"'
+sortie=$(agent "$MB" messages 2>&1)
+verifie "messages : affiche le contenu" 'grep -qF "Salut" <<< "$sortie" && grep -q "$IA" <<< "$sortie"'
+verifie "messages : le fichier passe dans inbox/lu/, jamais supprimé" '[ "$(find "$S/open/$IB/inbox/lu" -name "*_de-$IA.md" | wc -l | tr -d " ")" = 1 ] && [ "$(find "$S/open/$IB/inbox" -maxdepth 1 -name "*_de-$IA.md" | wc -l | tr -d " ")" = 0 ]'
+verifie "accusé : l'expéditeur reçoit un accusé qui nomme le message lu" '[ "$(find "$S/open/$IA/inbox" -maxdepth 1 -name "*_accuse-de-$IB.md" | wc -l | tr -d " ")" = 1 ] && grep -q "^accuse: .*_de-$IA.md$" "$S/open/$IA"/inbox/*_accuse-de-$IB.md'
+agent "$MA" messages >/dev/null 2>&1
+verifie "accusé : lire un accusé n'en déclenche pas un autre (pas de boucle)" '[ "$(find "$S/open/$IB/inbox" -maxdepth 1 -name "*_accuse-*" | wc -l | tr -d " ")" = 0 ]'
+tuer "$MB"
+verifie "envoyer vers un dossier absent : refusé, message gardé chez l'expéditeur" '! agent "$MA" envoyer "2026-01-01_00-00_pi-p1" "perdu" >/dev/null 2>&1 && ls "$S/open/$IA"/*_non-livre-* >/dev/null 2>&1'
+
+echo "T24 — la reprise (clôture puis rouverture, ou /clear) reporte le projet où la session précédente travaillait"
+R=$(harnais); PIDS+=("$R")
+agent "$R" ouvrir claude >/dev/null; R1=$(dossier "$R"); agent "$R" travail 01_Exemple >/dev/null
+agent "$R" clore >/dev/null
+sortie=$(agent "$R" ouvrir claude 2>&1); R2=$(dossier "$R")
+verifie "après clôture : la reprise annonce le projet de la session précédente" 'grep -q "travaillait sur : 01_Exemple" <<< "$sortie"'
+verifie "après clôture : la déclaration est reportée dans le nouveau dossier" 'grep -qx "travaille_sur: 01_Exemple" "$S/open/$R2/SESSION.md"'
+agent "$R" travail 02_Autre >/dev/null
+sortie=$(agent "$R" ouvrir claude 2>&1); R3=$(dossier "$R")
+verifie "/clear (sans clôture) : les projets sont reportés" 'grep -qx "travaille_sur: 01_Exemple" "$S/open/$R3/SESSION.md" && grep -qx "travaille_sur: 02_Autre" "$S/open/$R3/SESSION.md" && grep -q "travaillait sur : 01_Exemple 02_Autre" <<< "$sortie"'
+verifie "une déclaration reportée n'est pas dupliquée" '[ "$(grep -c "^travaille_sur: 01_Exemple$" "$S/open/$R3/SESSION.md")" = 1 ]'
+R4P=$(harnais); PIDS+=("$R4P"); agent "$R4P" ouvrir claude >/dev/null
+verifie "première session : rien à reporter" '! grep -q "^travaille_sur:" "$S/open/$(dossier "$R4P")/SESSION.md"'
+
+echo "T25 — deux ouvrir simultanés sur le même dossier périmé : aucun ne meurt, un seul le clôt"
+tuer "$R4P"
+V1=$(harnais); V2=$(harnais); PIDS+=("$V1" "$V2")
+agent "$V1" ouvrir claude >/dev/null 2>&1; IDV=$(dossier "$V1"); tuer "$V1"
+sA=$(mktemp); sB=$(mktemp)
+agent "$V2" ouvrir pi > "$sA" 2>&1 & W2=$(harnais); PIDS+=("$W2"); agent "$W2" ouvrir pi > "$sB" 2>&1 & wait
+verifie "les deux ouvrir ont fini et ouvert leur session" 'grep -q "Session ouverte" "$sA" && grep -q "Session ouverte" "$sB"'
+verifie "dossier périmé clos une seule fois, note unique" '[ "$(grep -c "Clos a posteriori" "$S/closed/$IDV/SESSION.md" 2>/dev/null || cat "$S/sealed/$IDV/SESSION.md" | grep -c "Clos a posteriori")" = 1 ]'
+rm -f "$sA" "$sB"
+
+echo "T26 — dossier sans SESSION.md : signalé, pas pris pour une session"
+mkdir -p "$S/open/2026-01-01_00-00_reste"
+verifie "etat dit « sans SESSION.md » au lieu de planter" 'agent "$V2" etat | grep -q "2026-01-01_00-00_reste.*dossier sans SESSION.md"'
+rmdir "$S/open/2026-01-01_00-00_reste"
+
+echo "T27 — process issu d'un fork de conversation (Claude Code en arrière-plan) : signalé, jamais silencieux"
+if [ ! -r /proc/self/cmdline ]; then saute "ligne de commande d'un autre process illisible"; else
+PM=$(harnais); PIDS+=("$PM")
+CONV_MERE=aaaaaaaa-1111-2222-3333-444444444444
+agent "$PM" ouvrir claude >/dev/null 2>&1
+IDM=$(dossier "$PM"); f=$S/open/$IDM/SESSION.md
+sed "s|^conversation: .*|conversation: $CONV_MERE|" "$f" > "$f.tmp" && mv "$f.tmp" "$f"   # hors herdr/cmux le rituel n'écrit pas d'identifiant : on le pose
+# un seul process (pas de shell + sleep : l'enfant resterait orphelin) dont la ligne de commande est celle d'un fork
+FF=$(mktemp -u); mkfifo "$FF"   # le read attend sur un tube ouvert en lecture-écriture : il ne rend jamais la main (stdin d'un job d'arrière-plan = /dev/null, EOF aussitôt)
+bash -c 'read -t 3600 <> "$1"' _ "$FF" --fork-session --resume "/home/x/.claude/projects/p/$CONV_MERE.jsonl" >/dev/null 2>&1 &
+PF=$!; PIDS+=("$PF"); sleep 0.3
+sortie=$(agent "$PF" ouvrir claude 2>&1)
+verifie "ouvrir dit que le process est un fork et nomme le dossier de la conversation d'origine" 'grep -q "fork de la conversation" <<< "$sortie" && grep -q "$IDM" <<< "$sortie"'
+verifie "le fork reçoit quand même son propre dossier" 'grep -q "Session ouverte :" <<< "$sortie"'
+sortie2=$(agent "$PM" ouvrir claude 2>&1)
+tuer "$PF"; rm -f "$FF"
+verifie "un process normal n'est pas signalé comme fork" '! grep -q "fork de la conversation" <<< "$sortie2"'
+fi
+
+echo "T28 — détection de l'environnement : OS, Termux, multiplexeur (panes)"
+mx() { (unset HERDR_PANE_ID TMUX_PANE CMUX_SURFACE_ID ZELLIJ_PANE_ID STY; env "$@" bash -c '. "$0/outils/lib.sh"; . "$0/outils/env.sh"; multiplexeur_courant' "$V"); }
+verifie "aucun multiplexeur : « aucun »" '[ "$(mx)" = aucun ]'
+verifie "tmux reconnu, avec son pane" '[ "$(mx TMUX_PANE=%7)" = "tmux %7" ]'
+verifie "zellij reconnu" '[ "$(mx ZELLIJ_PANE_ID=4)" = "zellij 4" ]'
+verifie "screen reconnu" '[ "$(mx STY=123.pts-0.h)" = "screen 123.pts-0.h" ]'
+verifie "cmux reconnu" '[ "$(mx CMUX_SURFACE_ID=abc-def)" = "cmux abc-def" ]'
+verifie "herdr prioritaire sur tmux (tmux lancé dans un pane herdr)" '[ "$(mx HERDR_PANE_ID=w1:p2 TMUX_PANE=%7)" = "herdr w1:p2" ]'
+TX=$(harnais); PIDS+=("$TX")
+sortie=$(TMUX_PANE=%5 CONTINUUM_PID=$TX bash "$V/outils/session.sh" ouvrir claude 2>&1)
+verifie "ouvrir annonce l'environnement détecté" 'grep -q "^Environnement : .*panes : tmux (%5)" <<< "$sortie"'
+verifie "l'en-tête de session porte l'environnement et le pane" 'f=$(grep -l "^pane: %5$" "$S"/open/*/SESSION.md) && grep -q "^environnement: .*panes : tmux (%5)" "$f"'
+verifie "session.sh env : rapport complet" 'agent "$J" env | grep -q "^Système " && agent "$J" env | grep -q "^Panes "'
+if [ "$(uname -s)" != Linux ] || [ "$(uname -o 2>/dev/null)" = Android ]; then saute "détection Termux testée depuis un Linux ordinaire"; else
+os() { (unset TERMUX_VERSION PREFIX CONTINUUM_FORCE_OS; env "$@" bash -c '. "$0/outils/lib.sh"; echo $CONTINUUM_OS' "$V"); }
+verifie "Linux ordinaire : couche linux" '[ "$(os)" = linux ]'
+verifie "TERMUX_VERSION → couche android" '[ "$(os TERMUX_VERSION=0.118)" = android ]'
+verifie "PREFIX de Termux → couche android" '[ "$(os PREFIX=/data/data/com.termux/files/usr)" = android ]'
+verifie "env nomme Termux et avertit d'un dossier dans le stockage partagé" 'r=$(unset CONTINUUM_FORCE_OS; TERMUX_VERSION=1 CONTINUUM_FORCE_OS=android bash -c ". \"$V/outils/lib.sh\"; . \"$V/outils/env.sh\"; RACINE=/storage/emulated/0/Continuum; environnement_detail"); grep -q "^Système .*: termux" <<< "$r" && grep -q "stockage partagé" <<< "$r" && grep -q "wake-lock" <<< "$r"'
+
+echo "T29 — couche Android (Termux), jouée sur ce Linux : /proc direct, sans ps ni pgrep ni /proc/stat"
+export CONTINUUM_FORCE_OS=android CONTINUUM_HARNAIS=sleep
+verifie "boot_id lisible" '[ -n "$(bash -c ". \"$V/outils/lib.sh\"; boot_id")" ]'
+AN1=$(harnais); AN2=$(harnais); PIDS+=("$AN1" "$AN2")
+agent "$AN1" ouvrir claude >/dev/null 2>&1; agent "$AN2" ouvrir pi >/dev/null 2>&1
+verifie "android : deux agents vivants se voient" 'agent "$AN1" etat | grep -q "pi-p$AN2.*vivant"'
+verifie "android : chaîne des parents lue dans /proc (le shell de test est un ancêtre de bash)" 'bash -c ". \"$V/outils/lib.sh\"; chaine_parents" | grep -q "^[0-9][0-9]* "'
+verifie "android : pids_nommes retrouve un process par son nom exact (alternation)" 'bash -c ". \"$V/outils/lib.sh\"; pids_nommes \"foo|sleep\"" | grep -qx "$AN1"'
+verifie "android : pids_nommes n'accepte que le nom exact" '! bash -c ". \"$V/outils/lib.sh\"; pids_nommes \"slee\"" | grep -qx "$AN1"'
+verifie "android : maj_harnais rend « binaire|ctime|début » sans /proc/stat" 'bash -c ". \"$V/outils/lib.sh\"; maj_harnais $AN1" | grep -qE "^/.*\|[0-9]+\|[0-9]+$"'
+IDAN=$(dossier "$AN1"); tuer "$AN1"
+agent "$AN2" ouvrir pi >/dev/null 2>&1
+verifie "android : agent tué → dossier clos « harnais mort »" 'grep -q "harnais mort" "$S/closed/$IDAN/SESSION.md" || grep -q "harnais mort" "$S/sealed/$IDAN/SESSION.md"'
+unset CONTINUUM_FORCE_OS CONTINUUM_HARNAIS
+fi
+
+echo "T30 — pane_de : herdr, tmux, cmux, zellij, screen lus dans l'environnement d'un process"
+if [ ! -r /proc/self/environ ]; then saute "environnement d'un autre process illisible"; else
+pane_pour() { local p; p=$(env -u HERDR_PANE_ID -u TMUX_PANE -u CMUX_SURFACE_ID -u ZELLIJ_PANE_ID -u STY "$@" sleep 3600 >/dev/null 2>&1 & echo $!); PIDS+=("$p"); sleep 0.3; bash -c '. "$0/outils/lib.sh"; pane_de "$1"' "$V" "$p"; }
+verifie "tmux : id brut" '[ "$(pane_pour TMUX_PANE=%9)" = %9 ]'
+verifie "zellij : zellij:<n>" '[ "$(pane_pour ZELLIJ_PANE_ID=2)" = zellij:2 ]'
+verifie "cmux : cmux:<surface>" '[ "$(pane_pour CMUX_SURFACE_ID=u-1)" = cmux:u-1 ]'
+verifie "screen : screen:<session>" '[ "$(pane_pour STY=5.pts-1.h)" = screen:5.pts-1.h ]'
+verifie "aucun : vide" '[ -z "$(pane_pour)" ]'
+fi
 
 echo "T8 — 50 ajouts concurrents en >> (lignes de 1000 caractères)"
 # 1000 : sous macOS, bash 3.2 écrit une ligne par morceaux de 1024 octets — au-delà, deux ajouts concurrents peuvent

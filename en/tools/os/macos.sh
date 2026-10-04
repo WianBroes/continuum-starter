@@ -38,4 +38,5 @@ cwd_of() { lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'; }
 
 # Pane (herdr/tmux) of another process: not supported (its environment cannot be read reliably)
 # — no resuming of a conversation after a reboot (protocols/orphans.md, limits).
+env_of() { :; }
 pane_of() { :; }

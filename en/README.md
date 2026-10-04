@@ -11,7 +11,7 @@ A memory for your AI assistant, in plain text files, that **learns from you** an
 ## You need
 
 - **A command-line AI agent**: Claude Code, Codex, Gemini CLI, pi, opencode… any one that reads `AGENTS.md` (or `CLAUDE.md`) and can run commands.
-- **git**: on Windows, install [Git for Windows](https://git-scm.com), which also brings Git Bash, needed by Continuum; on macOS, run `xcode-select --install`; on Linux, it's usually already there.
+- **git**: on Windows, install [Git for Windows](https://git-scm.com), which also brings Git Bash, needed by Continuum; on macOS, run `xcode-select --install`; on Linux, it's usually already there; on Android, install [Termux](https://termux.dev) then `pkg install git coreutils findutils gawk grep sed procps util-linux tar`.
 
 ## Getting started
 
@@ -19,7 +19,7 @@ A memory for your AI assistant, in plain text files, that **learns from you** an
 2. Open your AI agent **in that folder**.
 3. Say hello.
 
-The first time, the agent installs Continuum for your system (Linux, macOS or Windows) and checks that everything works. You have nothing to do, it gives you the result in one line. It turns the folder into its own private git repository, separate from the template it came from: nothing of yours can go back there. Then it introduces itself, tells you a few AI pitfalls, and asks you a few questions to tick (your language, your name, your age, your use of AI, what you expect from it); each one can be skipped, or answered your own way. One of them proposes a first rule: no flattery.
+The first time, the agent installs Continuum for your system (Linux, macOS, Windows or Android/Termux) and checks that everything works. You have nothing to do, it gives you the result in one line. It turns the folder into its own private git repository, separate from the template it came from: nothing of yours can go back there. Then it introduces itself, tells you a few AI pitfalls, and asks you a few questions to tick (your language, your name, your age, your use of AI, what you expect from it); each one can be skipped, or answered your own way. One of them proposes a first rule: no flattery.
 
 That's all. No need to read further: the agent will teach you the gestures when they're useful.
 
@@ -70,7 +70,7 @@ At the start, `DIRECTIVES.md` is empty: every rule comes from you, because you a
 
 That's what makes Continuum. Each agent opens its own session, a folder in `sessions/`, and only writes there. The shared memory is only written under a lock, one agent at a time, and it's merged automatically at every close. A crashed agent is detected and its session is closed. And a project declared by one agent is protected against the others' commits.
 
-The scripts (`tools/`, in bash) work on Linux, macOS and Windows (through Git Bash). They're installed and tested automatically at the first startup on each machine (`tools/install.sh`).
+The scripts (`tools/`, in bash) work on Linux, macOS, Windows (through Git Bash) and Android (Termux). They detect the environment (phone, herdr / tmux / cmux / zellij / screen panes) and tell the agent (`bash tools/session.sh env`). They're installed and tested automatically at the first startup on each machine (`tools/install.sh`).
 
 ## Privacy
 

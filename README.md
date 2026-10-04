@@ -13,7 +13,7 @@ Une mémoire pour ton assistant IA, en simples fichiers texte, qui **apprend de 
 ## Il te faut
 
 - **Un agent IA en ligne de commande** : Claude Code, Codex, Gemini CLI, pi, opencode… n'importe lequel qui lit `AGENTS.md` (ou `CLAUDE.md`) et peut lancer des commandes.
-- **git** : sous Windows, installe [Git for Windows](https://git-scm.com), qui apporte aussi Git Bash, nécessaire à Continuum ; sous macOS, lance `xcode-select --install` ; sous Linux, il est généralement déjà là.
+- **git** : sous Windows, installe [Git for Windows](https://git-scm.com), qui apporte aussi Git Bash, nécessaire à Continuum ; sous macOS, lance `xcode-select --install` ; sous Linux, il est généralement déjà là ; sous Android, installe [Termux](https://termux.dev) puis `pkg install git coreutils findutils gawk grep sed procps util-linux`.
 
 ## Démarrer
 
@@ -21,7 +21,7 @@ Une mémoire pour ton assistant IA, en simples fichiers texte, qui **apprend de 
 2. Ouvre ton agent IA **dans ce dossier**.
 3. Dis bonjour.
 
-La première fois, l'agent installe Continuum pour ton système (Linux, macOS ou Windows) et vérifie que tout fonctionne. Tu n'as rien à faire, il te donne le résultat en une ligne. Ensuite, il se présente, te dit quelques pièges de l'IA, puis te pose quelques questions à cocher (ta langue, ton nom, ton âge, ton usage de l'IA, ce que tu attends de lui) ; chacune se passe, ou se remplit à ta façon. L'une d'elles te propose une première règle : pas de flatterie. S'il est encore relié au dépôt en ligne d'où tu l'as copié, il coupe ce lien tout seul : rien de toi ne peut partir là-bas.
+La première fois, l'agent installe Continuum pour ton système (Linux, macOS, Windows ou Android/Termux) et vérifie que tout fonctionne. Tu n'as rien à faire, il te donne le résultat en une ligne. Ensuite, il se présente, te dit quelques pièges de l'IA, puis te pose quelques questions à cocher (ta langue, ton nom, ton âge, ton usage de l'IA, ce que tu attends de lui) ; chacune se passe, ou se remplit à ta façon. L'une d'elles te propose une première règle : pas de flatterie. S'il est encore relié au dépôt en ligne d'où tu l'as copié, il coupe ce lien tout seul : rien de toi ne peut partir là-bas.
 
 C'est tout. Pas besoin de lire la suite : l'agent t'apprendra les gestes au moment où ils servent.
 
@@ -72,7 +72,7 @@ Au départ, `DIRECTIVES.md` est vide : chaque règle vient de toi, parce que tu 
 
 C'est ce qui fait Continuum. Chaque agent ouvre sa propre session, un dossier dans `sessions/`, et n'écrit que là. La mémoire commune ne s'écrit que sous un verrou, un agent à la fois, et elle est fusionnée automatiquement à chaque clôture. Un agent planté est détecté et sa session est close. Enfin, un projet déclaré par un agent est protégé contre les commits des autres.
 
-Les scripts (`outils/`, en bash) marchent sous Linux, macOS et Windows (via Git Bash). Ils sont installés et testés automatiquement au premier démarrage sur chaque machine (`outils/installer.sh`).
+Les scripts (`outils/`, en bash) marchent sous Linux, macOS, Windows (via Git Bash) et Android (Termux). Ils détectent l'environnement (téléphone, panes herdr / tmux / cmux / zellij / screen) et le disent à l'agent (`bash outils/session.sh env`). Ils sont installés et testés automatiquement au premier démarrage sur chaque machine (`outils/installer.sh`).
 
 ## Confidentialité
 

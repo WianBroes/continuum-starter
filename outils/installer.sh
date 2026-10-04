@@ -6,16 +6,24 @@
 #   bash outils/installer.sh --sans-tests sans la suite de tests (déconseillé)
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # choisit outils/os/<os>.sh selon l'OS détecté
+. "$(dirname "${BASH_SOURCE[0]}")/env.sh"   # environnement : Termux, multiplexeur (panes)
 echo "OS détecté : $CONTINUUM_OS ($(uname -s), bash $BASH_VERSION)"
+echo "Environnement : $(environnement_resume)"
 
 manque=""
-for c in git awk sed grep sort date mkdir mv; do command -v "$c" >/dev/null || manque="$manque $c"; done
+for c in git awk sed grep sort date mkdir mv find tr cut paste wc head; do command -v "$c" >/dev/null || manque="$manque $c"; done
 case $CONTINUUM_OS in
   linux) for c in ps pgrep; do command -v "$c" >/dev/null || manque="$manque $c"; done ;;
   macos) for c in ps pgrep lsof sysctl; do command -v "$c" >/dev/null || manque="$manque $c"; done ;;
   windows) command -v powershell.exe >/dev/null || manque="$manque powershell.exe" ;;
+  android) [ -r /proc/self/stat ] || manque="$manque /proc/self/stat(illisible)"
+           for c in stat readlink; do command -v "$c" >/dev/null || manque="$manque $c"; done ;;   # pas de ps/pgrep : /proc direct
 esac
-[ -z "$manque" ] || { echo "Manquant :$manque — installation interrompue."; exit 1; }
+if [ -n "$manque" ]; then
+  echo "Manquant :$manque — installation interrompue."
+  [ "$(environnement_os)" != termux ] || echo "Termux : pkg install git coreutils findutils gawk grep sed procps util-linux"
+  exit 1
+fi
 [ -n "$(boot_id)" ] || { echo "Identifiant de démarrage illisible — installation interrompue."; exit 1; }
 
 if p=$(harnais_pid); then echo "Agent détecté : pid $p ($(nom "$p"))"
@@ -60,5 +68,6 @@ if [ "${1:-}" != --sans-tests ]; then
   echo "$res (détail : .continuum/tests.log)"
   if [ "$ko" != 0 ]; then grep -E '^  KO' "$RACINE/.continuum/tests.log"; echo "Installation NON validée."; exit 1; fi
 fi
-printf 'os: %s\nmachine: %s\ndate: %s\nbash: %s\ntests: %s\n' "$CONTINUUM_OS" "$(uname -n)" "$(date '+%F %H:%M')" "$BASH_VERSION" "$res" > "$RACINE/.continuum/installe"
+printf 'os: %s\nenvironnement: %s\nmachine: %s\ndate: %s\nbash: %s\ntests: %s\n' "$CONTINUUM_OS" "$(environnement_resume)" "$(uname -n)" "$(date '+%F %H:%M')" "$BASH_VERSION" "$res" > "$RACINE/.continuum/installe"
 echo "Installation validée sur $(uname -n)."
+environnement_detail

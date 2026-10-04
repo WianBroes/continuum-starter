@@ -64,4 +64,5 @@ cwd_de() { :; }
 
 # Pane (herdr/tmux) d'un autre process : non pris en charge — pas de reprise d'une conversation
 # après un redémarrage (protocols/orphelins.md, limites).
+env_de() { :; }
 pane_de() { :; }

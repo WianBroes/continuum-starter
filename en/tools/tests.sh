@@ -16,7 +16,7 @@ git -C "$V" init -q && git -C "$V" config user.name test && git -C "$V" config u
 mkdir -p "$V/01_Example" "$V/02_Other"; echo "# Example" > "$V/01_Example/CLAUDE.md"; echo "# Other" > "$V/02_Other/CLAUDE.md"
 printf '\n**[2020-01-01 00:00–00:01] fixture** — TOKEN-FIXTURE, oldest entry.\n' >> "$V/BASE.md"
 git -C "$V" add -A && git -C "$V" commit -q --no-verify -m fixtures
-unset HERDR_PANE_ID TMUX_PANE
+unset HERDR_PANE_ID TMUX_PANE CMUX_SURFACE_ID CMUX_WORKSPACE_ID CMUX_SOCKET_PATH ZELLIJ_PANE_ID STY TERMUX_VERSION CONTINUUM_FORCE_OS
 export CONTINUUM_LOCK_WAIT=30
 S=$V/sessions
 ok=0; ko=0
@@ -319,6 +319,128 @@ Z=$(harness); PIDS+=("$Z"); agent "$Z" open claude >/dev/null
 printf '\n## For BASE\n\nTOKEN-T21-BEFORE.\n\n## For BASE\n\nTOKEN-T21-AFTER.\n' >> "$S/open/$(folder "$Z")/SESSION.md"
 agent "$Z" close >/dev/null
 check "last section kept, the first one ignored" 'grep -q TOKEN-T21-AFTER "$V/BASE.md" && ! grep -q TOKEN-T21-BEFORE "$V/BASE.md"'
+
+echo "T22 — session.sh journal: time written by the tool, text intact (backticks, $, %), before the closing sections"
+J=$(harness); PIDS+=("$J"); agent "$J" open claude >/dev/null; JD=$S/open/$(folder "$J")
+agent "$J" journal incident 'User: « no » — `ls` costs $HOME at 100% without %s and C:\tmp' >/dev/null 2>&1
+check "journal: the line is written, text as is (backtick, dollar, percent)" 'grep -qF "[incident] — User: « no » — \`ls\` costs \$HOME at 100% without %s and C:\\tmp" "$JD/SESSION.md"'
+check "journal: timestamp in the format **[YYYY-MM-DD HH:MM]**" 'grep -qE "^\*\*\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\]\*\* \[incident\] — " "$JD/SESSION.md"'
+printf '\n## For BASE\n\n- done\n' >> "$JD/SESSION.md"
+agent "$J" journal fact 'added after the closing' >/dev/null 2>&1
+check "journal: a late entry goes before « ## For BASE » (the merge does not copy it)" '[ "$(grep -n "added after the closing" "$JD/SESSION.md" | cut -d: -f1)" -lt "$(grep -n "^## For BASE" "$JD/SESSION.md" | cut -d: -f1)" ]'
+check "journal without text: refused" '! agent "$J" journal incident >/dev/null 2>&1'
+
+echo "T23 — messaging: send, read, read receipt, unread reported"
+MA=$(harness); MB=$(harness); PIDS+=("$MA" "$MB")
+agent "$MA" open claude >/dev/null; agent "$MB" open pi >/dev/null
+IA=$(folder "$MA"); IB=$(folder "$MB")
+agent "$MA" send "$IB" 'Hi `B`: 100% of $HOME, C:\tmp' >/dev/null 2>&1
+check "send: the message arrives in the recipient's inbox" '[ "$(find "$S/open/$IB/inbox" -maxdepth 1 -name "*_from-$IA.md" | wc -l | tr -d " ")" = 1 ]'
+check "send: text intact and header from" 'grep -qF "Hi \`B\`: 100% of \$HOME, C:\\tmp" "$S/open/$IB"/inbox/*_from-$IA.md && grep -q "^from: .* — $IA$" "$S/open/$IB"/inbox/*_from-$IA.md'
+check "unread: the recipient sees them in status" 'agent "$MB" status | grep -q "Unread messages: 1"'
+check "unread: the sender has none" '! agent "$MA" status | grep -q "Unread messages"'
+out=$(agent "$MB" messages 2>&1)
+check "messages: shows the content" 'grep -qF "Hi" <<< "$out" && grep -q "$IA" <<< "$out"'
+check "messages: the file moves to inbox/read/, never deleted" '[ "$(find "$S/open/$IB/inbox/read" -name "*_from-$IA.md" | wc -l | tr -d " ")" = 1 ] && [ "$(find "$S/open/$IB/inbox" -maxdepth 1 -name "*_from-$IA.md" | wc -l | tr -d " ")" = 0 ]'
+check "receipt: the sender gets a receipt naming the message read" '[ "$(find "$S/open/$IA/inbox" -maxdepth 1 -name "*_receipt-from-$IB.md" | wc -l | tr -d " ")" = 1 ] && grep -q "^receipt: .*_from-$IA.md$" "$S/open/$IA"/inbox/*_receipt-from-$IB.md'
+agent "$MA" messages >/dev/null 2>&1
+check "receipt: reading a receipt does not trigger another (no loop)" '[ "$(find "$S/open/$IB/inbox" -maxdepth 1 -name "*_receipt-*" | wc -l | tr -d " ")" = 0 ]'
+kill_wait "$MB"
+check "send to an absent folder: refused, message kept with the sender" '! agent "$MA" send "2026-01-01_00-00_pi-p1" "lost" >/dev/null 2>&1 && ls "$S/open/$IA"/*_undelivered-to-* >/dev/null 2>&1'
+
+echo "T24 — resuming (close then reopen, or /clear) carries over the project the previous session was working on"
+R=$(harness); PIDS+=("$R")
+agent "$R" open claude >/dev/null; R1=$(folder "$R"); agent "$R" work 01_Example >/dev/null
+agent "$R" close >/dev/null
+out=$(agent "$R" open claude 2>&1); R2=$(folder "$R")
+check "after close: the resume announces the previous session's project" 'grep -q "was working on: 01_Example" <<< "$out"'
+check "after close: the declaration is carried into the new folder" 'grep -qx "working_on: 01_Example" "$S/open/$R2/SESSION.md"'
+agent "$R" work 02_Other >/dev/null
+out=$(agent "$R" open claude 2>&1); R3=$(folder "$R")
+check "/clear (without close): the projects are carried over" 'grep -qx "working_on: 01_Example" "$S/open/$R3/SESSION.md" && grep -qx "working_on: 02_Other" "$S/open/$R3/SESSION.md" && grep -q "was working on: 01_Example 02_Other" <<< "$out"'
+check "a carried declaration is not duplicated" '[ "$(grep -c "^working_on: 01_Example$" "$S/open/$R3/SESSION.md")" = 1 ]'
+R4P=$(harness); PIDS+=("$R4P"); agent "$R4P" open claude >/dev/null
+check "first session: nothing to carry" '! grep -q "^working_on:" "$S/open/$(folder "$R4P")/SESSION.md"'
+
+echo "T25 — two simultaneous opens on the same stale folder: none dies, only one closes it"
+kill_wait "$R4P"
+V1=$(harness); V2=$(harness); PIDS+=("$V1" "$V2")
+agent "$V1" open claude >/dev/null 2>&1; IDV=$(folder "$V1"); kill_wait "$V1"
+sA=$(mktemp); sB=$(mktemp)
+agent "$V2" open pi > "$sA" 2>&1 & W2=$(harness); PIDS+=("$W2"); agent "$W2" open pi > "$sB" 2>&1 & wait
+check "both opens finished and opened their session" 'grep -q "Session opened" "$sA" && grep -q "Session opened" "$sB"'
+check "stale folder closed once, single note" '[ "$(cat "$S/closed/$IDV/SESSION.md" "$S/sealed/$IDV/SESSION.md" 2>/dev/null | grep -c "Closed after the fact")" = 1 ]'
+rm -f "$sA" "$sB"
+
+echo "T26 — folder without SESSION.md: reported, not taken for a session"
+mkdir -p "$S/open/2026-01-01_00-00_leftover"
+check "status says « without SESSION.md » instead of crashing" 'agent "$V2" status | grep -q "2026-01-01_00-00_leftover.*folder without SESSION.md"'
+rmdir "$S/open/2026-01-01_00-00_leftover"
+
+echo "T27 — process coming from a conversation fork (Claude Code in the background): reported, never silent"
+if [ ! -r /proc/self/cmdline ]; then skip "another process's command line unreadable"; else
+PM=$(harness); PIDS+=("$PM")
+CONV_PARENT=aaaaaaaa-1111-2222-3333-444444444444
+agent "$PM" open claude >/dev/null 2>&1
+IDM=$(folder "$PM"); f=$S/open/$IDM/SESSION.md
+sed "s|^conversation: .*|conversation: $CONV_PARENT|" "$f" > "$f.tmp" && mv "$f.tmp" "$f"   # outside herdr/cmux the ritual writes no identifier: we set it
+# a single process (no shell + sleep: the child would stay orphaned) whose command line is that of a fork
+FF=$(mktemp -u); mkfifo "$FF"   # the read waits on a pipe opened read-write: it never returns (stdin of a background job = /dev/null, immediate EOF)
+bash -c 'read -t 3600 <> "$1"' _ "$FF" --fork-session --resume "/home/x/.claude/projects/p/$CONV_PARENT.jsonl" >/dev/null 2>&1 &
+PF=$!; PIDS+=("$PF"); sleep 0.3
+out=$(agent "$PF" open claude 2>&1)
+check "open says the process is a fork and names the original conversation's folder" 'grep -q "fork of conversation" <<< "$out" && grep -q "$IDM" <<< "$out"'
+check "the fork still gets its own folder" 'grep -q "Session opened:" <<< "$out"'
+out2=$(agent "$PM" open claude 2>&1)
+kill_wait "$PF"; rm -f "$FF"
+check "a normal process is not reported as a fork" '! grep -q "fork of conversation" <<< "$out2"'
+fi
+
+echo "T28 — environment detection: OS, Termux, multiplexer (panes)"
+mx() { (unset HERDR_PANE_ID TMUX_PANE CMUX_SURFACE_ID ZELLIJ_PANE_ID STY; env "$@" bash -c '. "$0/tools/lib.sh"; . "$0/tools/env.sh"; current_multiplexer' "$V"); }
+check "no multiplexer: « none »" '[ "$(mx)" = none ]'
+check "tmux recognised, with its pane" '[ "$(mx TMUX_PANE=%7)" = "tmux %7" ]'
+check "zellij recognised" '[ "$(mx ZELLIJ_PANE_ID=4)" = "zellij 4" ]'
+check "screen recognised" '[ "$(mx STY=123.pts-0.h)" = "screen 123.pts-0.h" ]'
+check "cmux recognised" '[ "$(mx CMUX_SURFACE_ID=abc-def)" = "cmux abc-def" ]'
+check "herdr takes priority over tmux (tmux launched inside a herdr pane)" '[ "$(mx HERDR_PANE_ID=w1:p2 TMUX_PANE=%7)" = "herdr w1:p2" ]'
+TX=$(harness); PIDS+=("$TX")
+out=$(TMUX_PANE=%5 CONTINUUM_PID=$TX bash "$V/tools/session.sh" open claude 2>&1)
+check "open announces the detected environment" 'grep -q "^Environment: .*panes: tmux (%5)" <<< "$out"'
+check "the session header carries the environment and the pane" 'f=$(grep -l "^pane: %5$" "$S"/open/*/SESSION.md) && grep -q "^environment: .*panes: tmux (%5)" "$f"'
+check "session.sh env: full report" 'agent "$J" env | grep -q "^System " && agent "$J" env | grep -q "^Panes "'
+if [ "$(uname -s)" != Linux ] || [ "$(uname -o 2>/dev/null)" = Android ]; then skip "Termux detection tested from an ordinary Linux"; else
+os() { (unset TERMUX_VERSION PREFIX CONTINUUM_FORCE_OS; env "$@" bash -c '. "$0/tools/lib.sh"; echo $CONTINUUM_OS' "$V"); }
+check "ordinary Linux: linux layer" '[ "$(os)" = linux ]'
+check "TERMUX_VERSION → android layer" '[ "$(os TERMUX_VERSION=0.118)" = android ]'
+check "Termux PREFIX → android layer" '[ "$(os PREFIX=/data/data/com.termux/files/usr)" = android ]'
+check "env names Termux and warns about a folder in shared storage" 'r=$(unset CONTINUUM_FORCE_OS; TERMUX_VERSION=1 CONTINUUM_FORCE_OS=android bash -c ". \"$V/tools/lib.sh\"; . \"$V/tools/env.sh\"; ROOT=/storage/emulated/0/Continuum; environment_detail"); grep -q "^System .*: termux" <<< "$r" && grep -q "shared storage" <<< "$r" && grep -q "wake-lock" <<< "$r"'
+
+echo "T29 — Android (Termux) layer, played on this Linux: /proc directly, without ps, pgrep or /proc/stat"
+export CONTINUUM_FORCE_OS=android CONTINUUM_HARNESSES=sleep
+check "boot_id readable" '[ -n "$(bash -c ". \"$V/tools/lib.sh\"; boot_id")" ]'
+AN1=$(harness); AN2=$(harness); PIDS+=("$AN1" "$AN2")
+agent "$AN1" open claude >/dev/null 2>&1; agent "$AN2" open pi >/dev/null 2>&1
+check "android: two live agents see each other" 'agent "$AN1" status | grep -q "pi-p$AN2.*alive"'
+check "android: parent chain read from /proc (the test shell is an ancestor of bash)" 'bash -c ". \"$V/tools/lib.sh\"; parent_chain" | grep -q "^[0-9][0-9]* "'
+check "android: pids_named finds a process by its exact name (alternation)" 'bash -c ". \"$V/tools/lib.sh\"; pids_named \"foo|sleep\"" | grep -qx "$AN1"'
+check "android: pids_named accepts only the exact name" '! bash -c ". \"$V/tools/lib.sh\"; pids_named \"slee\"" | grep -qx "$AN1"'
+check "android: harness_update returns « binary|ctime|start » without /proc/stat" 'bash -c ". \"$V/tools/lib.sh\"; harness_update $AN1" | grep -qE "^/.*\|[0-9]+\|[0-9]+$"'
+IDAN=$(folder "$AN1"); kill_wait "$AN1"
+agent "$AN2" open pi >/dev/null 2>&1
+check "android: killed agent → folder closed « harness dead »" 'grep -q "harness dead" "$S/closed/$IDAN/SESSION.md" || grep -q "harness dead" "$S/sealed/$IDAN/SESSION.md"'
+unset CONTINUUM_FORCE_OS CONTINUUM_HARNESSES
+fi
+
+echo "T30 — pane_of: herdr, tmux, cmux, zellij, screen read from a process's environment"
+if [ ! -r /proc/self/environ ]; then skip "another process's environment unreadable"; else
+pane_for() { local p; p=$(env -u HERDR_PANE_ID -u TMUX_PANE -u CMUX_SURFACE_ID -u ZELLIJ_PANE_ID -u STY "$@" sleep 3600 >/dev/null 2>&1 & echo $!); PIDS+=("$p"); sleep 0.3; bash -c '. "$0/tools/lib.sh"; pane_of "$1"' "$V" "$p"; }
+check "tmux: raw id" '[ "$(pane_for TMUX_PANE=%9)" = %9 ]'
+check "zellij: zellij:<n>" '[ "$(pane_for ZELLIJ_PANE_ID=2)" = zellij:2 ]'
+check "cmux: cmux:<surface>" '[ "$(pane_for CMUX_SURFACE_ID=u-1)" = cmux:u-1 ]'
+check "screen: screen:<session>" '[ "$(pane_for STY=5.pts-1.h)" = screen:5.pts-1.h ]'
+check "none: empty" '[ -z "$(pane_for)" ]'
+fi
 
 echo "T8 — 50 concurrent >> appends (lines of 1000 characters)"
 # 1000: on macOS, bash 3.2 writes a line in chunks of 1024 bytes — beyond that, two concurrent appends can

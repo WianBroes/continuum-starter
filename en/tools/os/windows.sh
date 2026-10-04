@@ -64,4 +64,5 @@ cwd_of() { :; }
 
 # Pane (herdr/tmux) of another process: not supported — no resuming of a conversation
 # after a reboot (protocols/orphans.md, limits).
+env_of() { :; }
 pane_of() { :; }

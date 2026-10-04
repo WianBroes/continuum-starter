@@ -6,16 +6,24 @@
 #   bash tools/install.sh --no-tests   without the test suite (not recommended)
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # picks tools/os/<os>.sh for the detected OS
+. "$(dirname "${BASH_SOURCE[0]}")/env.sh"   # environment: Termux, multiplexer (panes)
 echo "Detected OS: $CONTINUUM_OS ($(uname -s), bash $BASH_VERSION)"
+echo "Environment: $(environment_summary)"
 
 missing=""
-for c in git awk sed grep sort date mkdir mv tar; do command -v "$c" >/dev/null || missing="$missing $c"; done
+for c in git awk sed grep sort date mkdir mv tar find tr cut paste wc head; do command -v "$c" >/dev/null || missing="$missing $c"; done
 case $CONTINUUM_OS in
   linux) for c in ps pgrep; do command -v "$c" >/dev/null || missing="$missing $c"; done ;;
   macos) for c in ps pgrep lsof sysctl; do command -v "$c" >/dev/null || missing="$missing $c"; done ;;
   windows) command -v powershell.exe >/dev/null || missing="$missing powershell.exe" ;;
+  android) [ -r /proc/self/stat ] || missing="$missing /proc/self/stat(unreadable)"
+           for c in stat readlink; do command -v "$c" >/dev/null || missing="$missing $c"; done ;;   # no ps/pgrep: /proc directly
 esac
-[ -z "$missing" ] || { echo "Missing:$missing — installation stopped."; exit 1; }
+if [ -n "$missing" ]; then
+  echo "Missing:$missing — installation stopped."
+  [ "$(environment_os)" != termux ] || echo "Termux: pkg install git coreutils findutils gawk grep sed procps util-linux tar"
+  exit 1
+fi
 [ -n "$(boot_id)" ] || { echo "Boot identifier unreadable — installation stopped."; exit 1; }
 
 if p=$(harness_pid); then echo "Agent detected: pid $p ($(proc_name "$p"))"
@@ -63,5 +71,6 @@ if [ "${1:-}" != --no-tests ]; then
   echo "$res (details: .continuum/tests.log)"
   if [ "$ko" != 0 ]; then grep -E '^  KO' "$ROOT/.continuum/tests.log"; echo "Installation NOT validated."; exit 1; fi
 fi
-printf 'os: %s\nmachine: %s\ndate: %s\nbash: %s\ntests: %s\n' "$CONTINUUM_OS" "$(uname -n)" "$(date '+%F %H:%M')" "$BASH_VERSION" "$res" > "$ROOT/.continuum/installed"
+printf 'os: %s\nenvironment: %s\nmachine: %s\ndate: %s\nbash: %s\ntests: %s\n' "$CONTINUUM_OS" "$(environment_summary)" "$(uname -n)" "$(date '+%F %H:%M')" "$BASH_VERSION" "$res" > "$ROOT/.continuum/installed"
 echo "Installation validated on $(uname -n)."
+environment_detail

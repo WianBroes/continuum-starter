@@ -8,14 +8,23 @@ VERROU=$RACINE/.lock
 VERROU_TTL=${CONTINUUM_VERROU_TTL:-900}          # secondes avant expiration d'un verrou
 VERROU_ATTENTE=${CONTINUUM_VERROU_ATTENTE:-30}   # secondes d'attente max pour le prendre
 
-case $(uname -s) in
-  Linux) CONTINUUM_OS=linux ;;
-  Darwin) CONTINUUM_OS=macos ;;
-  MINGW*|MSYS*|CYGWIN*) CONTINUUM_OS=windows ;;
-  *) echo "Continuum : OS non pris en charge ($(uname -s)) — voir protocols/installation.md" >&2; exit 1 ;;
-esac
+# Android (Termux, ou proot sur Android) : noyau Linux, mais /proc restreint, pas de /bin, pas de systemd →
+# couche à part (outils/os/android.sh). CONTINUUM_FORCE_OS force le choix (tests).
+detecter_os() {
+  case $(uname -s) in
+    Linux)
+      if [ -n "${TERMUX_VERSION:-}" ] || [ "$(uname -o 2>/dev/null)" = Android ] ||
+         case ${PREFIX:-} in */com.termux/*) true ;; *) false ;; esac ||
+         case $(uname -r) in *[Aa]ndroid*) true ;; *) false ;; esac; then echo android; else echo linux; fi ;;
+    Darwin) echo macos ;;
+    MINGW*|MSYS*|CYGWIN*) echo windows ;;
+    *) echo inconnu ;;
+  esac
+}
+CONTINUUM_OS=${CONTINUUM_FORCE_OS:-$(detecter_os)}
+[ -f "$RACINE/outils/os/$CONTINUUM_OS.sh" ] || { echo "Continuum : OS non pris en charge ($(uname -s)) — voir protocols/installation.md" >&2; exit 1; }
 # Couche OS : boot_id, starttime, zombie, mon_pid, chaine_parents, nom, mtime, date_fichier,
-# date_epoch, vieillir, maj_harnais, pids_nommes, cwd_de, CWD_SUPPORTE, pane_de.
+# date_epoch, vieillir, maj_harnais, pids_nommes, cwd_de, CWD_SUPPORTE, env_de, pane_de.
 . "$RACINE/outils/os/$CONTINUUM_OS.sh"
 
 # PID du harnais : premier ancêtre qui n'est ni un shell ni un utilitaire de lancement.

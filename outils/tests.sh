@@ -440,6 +440,30 @@ verifie "screen : screen:<session>" '[ "$(pane_pour STY=5.pts-1.h)" = screen:5.p
 verifie "aucun : vide" '[ -z "$(pane_pour)" ]'
 fi
 
+echo "T31 — rattrapage 2026-12-22 : fusion sans fin:, journal en crochets, travail en en-tête, puces, budget, garde de projet"
+mkdir -p "$S/closed/2020-01-01_00-00_claude-p0"
+printf '# Session x\n\ndebut: 2020-01-01 00:00\nharnais: claude\nmodele: \npane: aucun\nenvironnement: linux\nempreinte: x\nconversation: \nsuite_de: \n\n## Journal\n\nclos sans section Fin ni champ fin\n' > "$S/closed/2020-01-01_00-00_claude-p0/SESSION.md"
+CONTINUUM_PID=$$ bash "$V/outils/consolide.sh" >/dev/null 2>&1; r=$?
+verifie "fusion : un dossier clos sans fin: ne bloque plus (code 0, scellé)" '[ $r = 0 ] && [ -d "$S/sealed/2020-01-01_00-00_claude-p0" ]'
+K31=$(harnais); PIDS+=("$K31"); agent "$K31" ouvrir claude >/dev/null; K31D=$S/open/$(dossier "$K31")
+agent "$K31" journal '[incident]' 'double crochet' >/dev/null
+verifie "journal : type passé entre crochets écrit une seule fois" 'grep -q "\[incident\] — double crochet" "$K31D/SESSION.md" && ! grep -q "\[\[incident\]\]" "$K31D/SESSION.md"'
+printf '\n## Apprises\n\n- **JETON-T31** — règle.\n' >> "$K31D/SESSION.md"
+agent "$K31" travail 01_T31 >/dev/null
+verifie "travail : la déclaration précède la première section" '[ "$(grep -n -m1 "^travaille_sur: 01_T31$" "$K31D/SESSION.md" | cut -d: -f1)" -lt "$(grep -n -m1 "^## " "$K31D/SESSION.md" | cut -d: -f1)" ]'
+agent "$K31" clore >/dev/null
+verifie "fusion : la déclaration n est pas recopiée dans DIRECTIVES" 'grep -q JETON-T31 "$V/DIRECTIVES.md" && ! grep -q "travaille_sur: 01_T31" "$V/DIRECTIVES.md"'
+printf '# OBSERVATIONS\n\n**[2026-01-01 00:00]** [incident] — a\n- **[2026-01-01 00:01]** [leçon] — b\n- **[2026-01-01 00:02]** [leçon] [gradué] — c\n' > "$V/OBSERVATIONS.md"
+L31=$(harnais); PIDS+=("$L31")
+verifie "seuil : les observations en puce comptent" 'CONTINUUM_SEUIL_OBS=2 agent "$L31" ouvrir claude | grep -q "non consolidées : 2 "'
+verifie "démarrage au-delà du budget → signalé" 'CONTINUUM_BUDGET_DEMARRAGE=1024 agent "$L31" ouvrir claude | grep -q "^Démarrage : .* (budget 1 Ko)"'
+verifie "démarrage sous le budget → rien" '! CONTINUUM_BUDGET_DEMARRAGE=99999999 agent "$L31" ouvrir claude | grep -q "^Démarrage :"'
+G31=$V/007_Garde; mkdir -p "$G31/outils"
+printf '#!/usr/bin/env bash\nread -r f\ncase $f in *.interdit) echo refuse >&2; exit 1;; esac\n' > "$G31/outils/garde-commit.sh"; chmod +x "$G31/outils/garde-commit.sh"
+echo x > "$G31/a.interdit"; git -C "$V" add "$G31/a.interdit"
+verifie "pre-commit : garde propre au projet 007_Garde refusée" '! git -C "$V" commit -q -m g 2>/dev/null'
+verifie "pre-commit : projet à 3 chiffres reconnu, --no-verify passe" 'git -C "$V" commit -q --no-verify -m g2'
+
 echo "T8 — 50 ajouts concurrents en >> (lignes de 1000 caractères)"
 # 1000 : sous macOS, bash 3.2 écrit une ligne par morceaux de 1024 octets — au-delà, deux ajouts concurrents peuvent
 # se couper (CI 2026-09-23 : à 3000 puis 1500, un morceau d'exactement 1024 octets déplacé dans une autre ligne).

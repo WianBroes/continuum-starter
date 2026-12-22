@@ -93,7 +93,10 @@ traites=()
 while IFS='|' read -r _ d; do
   [ -n "$d" ] || continue
   id=$(basename "$d"); f=$d/SESSION.md
-  debut=$(champ debut "$f"); fin=$(grep '^fin:' "$f" | tail -1 | cut -d' ' -f2-)
+  debut=$(champ debut "$f")
+  # un dossier clos a posteriori n'a pas de fin: — sans le garde, `set -e` tuait la fusion ici, donc
+  # toute clôture (session.sh hérite du code de sortie) et le dossier restait bloqué dans closed/
+  fin=$({ grep '^fin:' "$f" | tail -1 | cut -d' ' -f2-; } || true)
   fin_court=$fin; [ "${debut%% *}" = "${fin%% *}" ] && fin_court=${fin#* }   # même jour : heure seule
 
   base=$(section "$f" "Pour BASE"); suite=$(champ suite_de "$f")

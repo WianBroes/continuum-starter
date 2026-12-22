@@ -442,6 +442,30 @@ check "screen: screen:<session>" '[ "$(pane_for STY=5.pts-1.h)" = screen:5.pts-1
 check "none: empty" '[ -z "$(pane_for)" ]'
 fi
 
+echo "T31 — 2026-12-22 catch-up: merge without end:, bracketed journal, work in header, bullets, budget, project guard"
+mkdir -p "$S/closed/2020-01-01_00-00_claude-p0"
+printf '# Session x\n\nstart: 2020-01-01 00:00\nharness: claude\nmodel: \npane: none\nenvironment: linux\nfingerprint: x\nconversation: \nfollows: \n\n## Log\n\nclosed without an End section or end field\n' > "$S/closed/2020-01-01_00-00_claude-p0/SESSION.md"
+CONTINUUM_PID=$$ bash "$V/tools/consolidate.sh" >/dev/null 2>&1; r=$?
+check "merge: a folder closed without end: no longer blocks (code 0, sealed)" '[ $r = 0 ] && [ -d "$S/sealed/2020-01-01_00-00_claude-p0" ]'
+K31=$(harness); PIDS+=("$K31"); agent "$K31" open claude >/dev/null; K31D=$S/open/$(folder "$K31")
+agent "$K31" journal '[incident]' 'double bracket' >/dev/null
+check "journal: bracketed type written once" 'grep -q "\[incident\] — double bracket" "$K31D/SESSION.md" && ! grep -q "\[\[incident\]\]" "$K31D/SESSION.md"'
+printf '\n## Learned\n\n- **TOKEN-T31** — rule.\n' >> "$K31D/SESSION.md"
+agent "$K31" work 01_T31 >/dev/null
+check "work: the declaration precedes the first section" '[ "$(grep -n -m1 "^working_on: 01_T31$" "$K31D/SESSION.md" | cut -d: -f1)" -lt "$(grep -n -m1 "^## " "$K31D/SESSION.md" | cut -d: -f1)" ]'
+agent "$K31" close >/dev/null
+check "merge: the declaration is not copied into DIRECTIVES" 'grep -q TOKEN-T31 "$V/DIRECTIVES.md" && ! grep -q "working_on: 01_T31" "$V/DIRECTIVES.md"'
+printf '# OBSERVATIONS\n\n**[2026-01-01 00:00]** [incident] — a\n- **[2026-01-01 00:01]** [lesson] — b\n- **[2026-01-01 00:02]** [lesson] [graduated] — c\n' > "$V/OBSERVATIONS.md"
+L31=$(harness); PIDS+=("$L31")
+check "threshold: bulleted observations count" 'CONTINUUM_OBS_THRESHOLD=2 agent "$L31" open claude | grep -q "Unconsolidated observations: 2 "'
+check "startup above budget → reported" 'CONTINUUM_STARTUP_BUDGET=1024 agent "$L31" open claude | grep -q "^Startup: .* (budget 1 KB)"'
+check "startup below budget → nothing" '! CONTINUUM_STARTUP_BUDGET=99999999 agent "$L31" open claude | grep -q "^Startup:"'
+G31=$V/007_Guard; mkdir -p "$G31/tools"
+printf '#!/usr/bin/env bash\nread -r f\ncase $f in *.forbidden) echo refused >&2; exit 1;; esac\n' > "$G31/tools/guard-commit.sh"; chmod +x "$G31/tools/guard-commit.sh"
+echo x > "$G31/a.forbidden"; git -C "$V" add "$G31/a.forbidden"
+check "pre-commit: the 007_Guard project guard refuses" '! git -C "$V" commit -q -m g 2>/dev/null'
+check "pre-commit: 3-digit project recognised, --no-verify passes" 'git -C "$V" commit -q --no-verify -m g2'
+
 echo "T8 — 50 concurrent >> appends (lines of 1000 characters)"
 # 1000: on macOS, bash 3.2 writes a line in chunks of 1024 bytes — beyond that, two concurrent appends can
 # split each other (a chunk of exactly 1024 bytes moved into another line).

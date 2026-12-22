@@ -127,7 +127,14 @@ cmux_status() {
     awk -v s="$surf" '/"uuid"/ {u = index($0, s) > 0} u && /"workspace_uuid"/ {sub(/.*: *"/, ""); sub(/".*/, ""); print; exit}') || true
   [ -n "$ws" ] || return 0
   if [ -n "$2" ]; then
-    timeout 3 "$c" ${sock:+--socket "$sock"} set-status "continuum-$1" "$2" --icon emblem-system-symbolic --workspace "$ws" >/dev/null 2>&1 || true
+    # purge: continuum-<id> statuses in the workspace without an open/<id> folder (the sidebar grew forever)
+    local k
+    for k in $(timeout 3 "$c" ${sock:+--socket "$sock"} list-status --workspace "$ws" 2>/dev/null |
+      sed -n 's/^ *"continuum-\(.*\)": {$/\1/p'); do
+      [ "$k" = "$1" ] || [ -d "$SESSIONS/open/$k" ] ||
+        timeout 3 "$c" ${sock:+--socket "$sock"} clear-status "continuum-$k" --workspace "$ws" >/dev/null 2>&1 || true
+    done
+    timeout 3 "$c" ${sock:+--socket "$sock"} set-status "continuum-$1" "$2" --icon "${3:-emblem-system-symbolic}" --workspace "$ws" >/dev/null 2>&1 || true
   else
     timeout 3 "$c" ${sock:+--socket "$sock"} clear-status "continuum-$1" --workspace "$ws" >/dev/null 2>&1 || true
   fi
@@ -149,6 +156,13 @@ KNOWN_HARNESSES=${CONTINUUM_HARNESSES:-claude|pi|codex|opencode|gemini|aider|her
 # conversation <pid> — identifier of the conversation this process carries (via herdr or cmux), empty if unknown
 conversation() {
   local pane
+  # Codex gives the identifier to tools and hooks, not necessarily to its own process:
+  # never attribute it to the other inspected PIDs.
+  if [ "$1" = "$MY_PID" ]; then
+    local native=${CONTINUUM_CONVERSATION:-}
+    if [ -z "$native" ] && [ "$(proc_name "$1")" = codex ]; then native=${CODEX_THREAD_ID:-${CODEX_SESSION_ID:-}}; fi
+    [ -z "$native" ] || { printf '%s' "$native"; return 0; }
+  fi
   pane=$(pane_of "$1"); [ -n "$pane" ] || return 0
   if [ "${pane#cmux:}" != "$pane" ]; then
     # cmux: its hooks (`cmux hooks setup claude|pi`) write the conversation identifier on the surface
@@ -277,12 +291,22 @@ status() {
   return 0
 }
 
-# Observations not yet consolidated (no [proposed …], [graduated] or [dismissed …] marker): past the
-# threshold, the learning loop starts by itself at close (protocols/learning.md).
+# Startup budget: bytes of the files every agent reads on opening (AGENTS.md §1). Past the budget, one
+# line says so at each opening until it is lightened. 2026 guides (Anthropic docs): longer = less followed.
+STARTUP_BUDGET=${CONTINUUM_STARTUP_BUDGET:-40960}
+startup_budget() {
+  local n
+  n=$(cat "$ROOT"/{AGENTS,CLAUDE,BASE,PROFILE,TRAITS,DIRECTIVES}.md 2>/dev/null | wc -c)
+  [ "${n:-0}" -gt "$STARTUP_BUDGET" ] && echo "Startup: $((n / 1024)) KB read on opening (budget $((STARTUP_BUDGET / 1024)) KB) — lighten the files read at startup"
+  return 0
+}
+
+# Observations not yet consolidated, bulleted or not (no [proposed …], [graduated] or [dismissed …] marker):
+# past the threshold, the learning loop starts by itself at close (protocols/learning.md).
 OBS_THRESHOLD=${CONTINUUM_OBS_THRESHOLD:-20}
 to_consolidate() {
   local n
-  n=$(grep '^\*\*\[' "$ROOT/OBSERVATIONS.md" 2>/dev/null | grep -vc '\[proposed\|\[graduated\]\|\[dismissed') || true
+  n=$(grep '^\(- \)\?\*\*\[' "$ROOT/OBSERVATIONS.md" 2>/dev/null | grep -vc '\[proposed\|\[graduated\]\|\[dismissed') || true
   [ "${n:-0}" -ge "$OBS_THRESHOLD" ] && echo "Unconsolidated observations: $n (threshold $OBS_THRESHOLD) — automatic learning loop at close (protocols/learning.md)"
   return 0
 }
@@ -329,7 +353,7 @@ open_session() {
   if [ -n "$kept" ]; then
     echo "Session resumed: $kept (same conversation, folder kept)"
     cmux_status "$kept" "Continuum: $kept"
-    status; to_consolidate; pending_update
+    status; to_consolidate; startup_budget; pending_update
     return 0
   fi
   # Resuming after close: follows the last closed session of this process, or of this conversation
@@ -381,6 +405,7 @@ EOF
   [ -z "$carried" ] || echo "The previous session was working on: $(cut -d' ' -f2- <<< "$carried" | paste -sd' ' -) — declaration carried over; if the request has changed, tell the user and declare the right project (bash tools/session.sh work NN_Project)."
   status
   to_consolidate
+  startup_budget
   pending_update
   tip
 }
@@ -398,7 +423,9 @@ case ${1:-} in
     id=$(my_folder) || { echo "no open session for this process" >&2; exit 1; }
     [ -n "${2:-}" ] && [ -n "${3:-}" ] || { echo "usage: session.sh journal <type> <text>  (type: incident, success, gap, lesson, fact, effect…)" >&2; exit 1; }
     f=$SESSIONS/open/$id/SESSION.md
-    line=$(printf '**[%s]** [%s] — %s' "$(date '+%F %H:%M')" "$2" "$3")
+    # type given with its brackets ("[incident]"): the tool adds them, otherwise [[incident]]
+    kind=${2#\[}; kind=${kind%\]}
+    line=$(printf '**[%s]** [%s] — %s' "$(date '+%F %H:%M')" "$kind" "$3")
     # ENVIRON and not -v: awk -v interprets the \ of the text
     LINE=$line awk '
       !done && /^## (For BASE|Durable facts|Feedback|STATUS \+|Learned|End)$/ { print ENVIRON["LINE"]; print ""; done=1 }
@@ -407,7 +434,13 @@ case ${1:-} in
   me) my_folder || { echo "no open session for this process" >&2; exit 1; } ;;
   work)
     id=$(my_folder) || { echo "no open session for this process" >&2; exit 1; }
-    echo "working_on: ${2:?usage: session.sh work <NN_Project>}" >> "$SESSIONS/open/$id/SESSION.md"
+    # in the header, before the first section: at the end of the file, after the closing sections,
+    # the merge would copy it along (→ DIRECTIVES, STATUS)
+    f=$SESSIONS/open/$id/SESSION.md
+    LINE="working_on: ${2:?usage: session.sh work <NN_Project>}" awk '
+      !done && /^## / { print ENVIRON["LINE"]; print ""; done=1 }
+      { print }
+      END { if (!done) print ENVIRON["LINE"] }' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
     cmux_status "$id" "Continuum: $id · $(grep '^working_on:' "$SESSIONS/open/$id/SESSION.md" | cut -d' ' -f2- | sort -u | paste -sd' ' -)" ;;
   close)
     id=$(my_folder) || { echo "no open session for this process" >&2; exit 1; }
@@ -418,6 +451,14 @@ case ${1:-} in
     echo "Session closed: $id"
     cmux_status "$id" ""
     "$(dirname "${BASH_SOURCE[0]}")/consolidate.sh"
+    # loud signal: the pane can be closed; the sealed status in the sidebar is purged by the next
+    # session opened in the workspace (cmux_status)
+    if [ -d "$SESSIONS/sealed/$id" ]; then
+      printf '\n════════════════════════════════════════\n  ✅ SESSION SEALED: %s\n  Nothing running — you can close this pane.\n════════════════════════════════════════\n' "$id"
+      cmux_status "$id" "✅ sealed — to close" emblem-ok-symbolic
+    else
+      printf '\n════════════════════════════════════════\n  ✅ SESSION CLOSED: %s (merge pending, lock held)\n  Nothing running — you can close this pane.\n════════════════════════════════════════\n' "$id"
+    fi
     to_consolidate ;;   # threshold reached → the agent runs the loop now (AGENTS.md §3)
   lock)
     case ${2:-} in

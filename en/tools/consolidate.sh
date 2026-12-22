@@ -93,7 +93,10 @@ done_ids=()
 while IFS='|' read -r _ d; do
   [ -n "$d" ] || continue
   id=$(basename "$d"); f=$d/SESSION.md
-  start=$(field start "$f"); end=$(grep '^end:' "$f" | tail -1 | cut -d' ' -f2-)
+  start=$(field start "$f")
+  # a folder closed after the fact has no end: field — without the guard, `set -e` killed the merge here,
+  # hence every close (session.sh inherits the exit code) and the folder stayed stuck in closed/
+  end=$({ grep '^end:' "$f" | tail -1 | cut -d' ' -f2-; } || true)
   end_short=$end; [ "${start%% *}" = "${end%% *}" ] && end_short=${end#* }   # same day: time only
 
   base=$(section "$f" "For BASE"); follows=$(field follows "$f")

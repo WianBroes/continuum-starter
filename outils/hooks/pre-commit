@@ -7,16 +7,26 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 moi=$(harnais_pid 2>/dev/null) && moi_emp=$(empreinte "$moi") || moi_emp=""
-projets=$(git diff --cached --name-only | grep -oE '^[0-9]{2}_[^/]+' | sort -u)
+projets=$(git diff --cached --name-only | grep -oE '^[0-9]{2,}_[^/]+' | sort -u)
 # Projet à dépôt séparé imbriqué dans le vault (NN_Projet/.git, core.hooksPath ../outils/hooks) :
 # tout commit y touche ce projet.
 top=$(cd "$(git rev-parse --show-toplevel)" && pwd -P)   # Windows : C:/… → /c/…, comme RACINE
-if [ "$(dirname "$top")" = "$RACINE" ] && [[ $(basename "$top") =~ ^[0-9]{2}_ ]]; then
+if [ "$(dirname "$top")" = "$RACINE" ] && [[ $(basename "$top") =~ ^[0-9]{2,}_ ]]; then
   projets=$(basename "$top")
 fi
 [ -n "$projets" ] || exit 0
 
 refus=0
+# Garde propre à un projet : NN_Projet/outils/garde-commit.sh reçoit les fichiers du commit (un par
+# ligne sur l'entrée standard) et refuse par un code non nul. Lancé depuis la racine du dépôt.
+for p in $projets; do
+  g="$RACINE/$p/outils/garde-commit.sh"
+  [ -x "$g" ] || continue
+  if ! git diff --cached --name-only | "$g"; then
+    echo "pre-commit Continuum : garde de $p en échec ($g)." >&2
+    refus=1
+  fi
+done
 for f in "$SESSIONS"/open/*/SESSION.md; do
   [ -f "$f" ] || continue
   emp=$(champ empreinte "$f")

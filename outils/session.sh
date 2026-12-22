@@ -127,7 +127,14 @@ statut_cmux() {
     awk -v s="$surf" '/"uuid"/ {u = index($0, s) > 0} u && /"workspace_uuid"/ {sub(/.*: *"/, ""); sub(/".*/, ""); print; exit}') || true
   [ -n "$ws" ] || return 0
   if [ -n "$2" ]; then
-    timeout 3 "$c" ${sock:+--socket "$sock"} set-status "continuum-$1" "$2" --icon emblem-system-symbolic --workspace "$ws" >/dev/null 2>&1 || true
+    # purge : statuts continuum-<id> du workspace sans dossier open/<id> (la barre latérale grossissait sans fin)
+    local k
+    for k in $(timeout 3 "$c" ${sock:+--socket "$sock"} list-status --workspace "$ws" 2>/dev/null |
+      sed -n 's/^ *"continuum-\(.*\)": {$/\1/p'); do
+      [ "$k" = "$1" ] || [ -d "$SESSIONS/open/$k" ] ||
+        timeout 3 "$c" ${sock:+--socket "$sock"} clear-status "continuum-$k" --workspace "$ws" >/dev/null 2>&1 || true
+    done
+    timeout 3 "$c" ${sock:+--socket "$sock"} set-status "continuum-$1" "$2" --icon "${3:-emblem-system-symbolic}" --workspace "$ws" >/dev/null 2>&1 || true
   else
     timeout 3 "$c" ${sock:+--socket "$sock"} clear-status "continuum-$1" --workspace "$ws" >/dev/null 2>&1 || true
   fi
@@ -149,6 +156,13 @@ HARNAIS_CONNUS=${CONTINUUM_HARNAIS:-claude|pi|codex|opencode|gemini|aider|hermes
 # conversation <pid> — identifiant de la conversation portée par ce process (via herdr ou cmux), vide si inconnu
 conversation() {
   local pane
+  # Codex fournit l'identifiant aux outils et aux hooks, pas forcément à son propre processus :
+  # ne jamais l'attribuer aux autres PID inspectés.
+  if [ "$1" = "$MOI_PID" ]; then
+    local native=${CONTINUUM_CONVERSATION:-}
+    if [ -z "$native" ] && [ "$(nom "$1")" = codex ]; then native=${CODEX_THREAD_ID:-${CODEX_SESSION_ID:-}}; fi
+    [ -z "$native" ] || { printf '%s' "$native"; return 0; }
+  fi
   pane=$(pane_de "$1"); [ -n "$pane" ] || return 0
   if [ "${pane#cmux:}" != "$pane" ]; then
     # cmux : ses hooks (`cmux hooks setup claude|pi`) inscrivent l'identifiant de conversation sur la surface
@@ -277,12 +291,23 @@ etat() {
   return 0
 }
 
-# Observations pas encore consolidées (sans marqueur [proposé …], [gradué] ni [écarté …]) : au-delà du
-# seuil, la boucle d'apprentissage se lance d'elle-même à la clôture (protocols/apprentissage.md).
+# Budget du démarrage : octets des fichiers lus par tout agent à l'ouverture (AGENTS.md §1). Au-delà du
+# budget, une ligne le dit à chaque ouverture, jusqu'à ce qu'on allège. Les guides 2026 (doc Anthropic) :
+# plus long = moins bien suivi.
+BUDGET_DEMARRAGE=${CONTINUUM_BUDGET_DEMARRAGE:-40960}
+budget_demarrage() {
+  local n
+  n=$(cat "$RACINE"/{AGENTS,CLAUDE,BASE,PROFIL,TRAITS,DIRECTIVES}.md 2>/dev/null | wc -c)
+  [ "${n:-0}" -gt "$BUDGET_DEMARRAGE" ] && echo "Démarrage : $((n / 1024)) Ko lus à l'ouverture (budget $((BUDGET_DEMARRAGE / 1024)) Ko) — alléger les fichiers lus au démarrage"
+  return 0
+}
+
+# Observations pas encore consolidées, en puce ou non (sans marqueur [proposé …], [gradué] ni [écarté …]) :
+# au-delà du seuil, la boucle d'apprentissage se lance d'elle-même à la clôture (protocols/apprentissage.md).
 SEUIL_OBS=${CONTINUUM_SEUIL_OBS:-20}
 a_consolider() {
   local n
-  n=$(grep '^\*\*\[' "$RACINE/OBSERVATIONS.md" 2>/dev/null | grep -vc '\[proposé\|\[gradué\]\|\[écarté') || true
+  n=$(grep '^\(- \)\?\*\*\[' "$RACINE/OBSERVATIONS.md" 2>/dev/null | grep -vc '\[proposé\|\[gradué\]\|\[écarté') || true
   [ "${n:-0}" -ge "$SEUIL_OBS" ] && echo "Observations non consolidées : $n (seuil $SEUIL_OBS) — boucle d'apprentissage automatique à la clôture (protocols/apprentissage.md)"
   return 0
 }
@@ -329,7 +354,7 @@ ouvrir() {
   if [ -n "$garde" ]; then
     echo "Session reprise : $garde (même conversation, dossier conservé)"
     statut_cmux "$garde" "Continuum : $garde"
-    etat; a_consolider; maj_en_attente
+    etat; a_consolider; budget_demarrage; maj_en_attente
     return 0
   fi
   # Reprise après clôture : suite de la dernière session close de ce process, ou de cette conversation
@@ -381,6 +406,7 @@ EOF
   [ -z "$reporte" ] || echo "La session précédente travaillait sur : $(cut -d' ' -f2- <<< "$reporte" | paste -sd' ' -) — déclaration reportée ; si la demande a changé, le dire à l'utilisateur et déclarer le bon projet (bash outils/session.sh travail NN_Projet)."
   etat
   a_consolider
+  budget_demarrage
   maj_en_attente
   astuce
 }
@@ -398,7 +424,9 @@ case ${1:-} in
     id=$(mon_dossier) || { echo "aucune session ouverte pour ce process" >&2; exit 1; }
     [ -n "${2:-}" ] && [ -n "${3:-}" ] || { echo "usage : session.sh journal <type> <texte>  (type : incident, réussite, écart, leçon, fait, effet…)" >&2; exit 1; }
     f=$SESSIONS/open/$id/SESSION.md
-    ligne=$(printf '**[%s]** [%s] — %s' "$(date '+%F %H:%M')" "$2" "$3")
+    # type passé avec ses crochets (« [incident] ») : l'outil les ajoute, sinon [[incident]]
+    type=${2#\[}; type=${type%\]}
+    ligne=$(printf '**[%s]** [%s] — %s' "$(date '+%F %H:%M')" "$type" "$3")
     # ENVIRON et non -v : awk -v interprète les \ du texte
     LIGNE=$ligne awk '
       !fait && /^## (Pour BASE|Faits durables|Retour|STATUT \+|Apprises|Fin)$/ { print ENVIRON["LIGNE"]; print ""; fait=1 }
@@ -407,7 +435,13 @@ case ${1:-} in
   moi) mon_dossier || { echo "aucune session ouverte pour ce process" >&2; exit 1; } ;;
   travail)
     id=$(mon_dossier) || { echo "aucune session ouverte pour ce process" >&2; exit 1; }
-    echo "travaille_sur: ${2:?usage: session.sh travail <NN_Projet>}" >> "$SESSIONS/open/$id/SESSION.md"
+    # dans l'en-tête, avant la première section : en fin de fichier, après les sections de clôture,
+    # la fusion la recopierait (→ DIRECTIVES, STATUT)
+    f=$SESSIONS/open/$id/SESSION.md
+    LIGNE="travaille_sur: ${2:?usage: session.sh travail <NN_Projet>}" awk '
+      !fait && /^## / { print ENVIRON["LIGNE"]; print ""; fait=1 }
+      { print }
+      END { if (!fait) print ENVIRON["LIGNE"] }' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
     statut_cmux "$id" "Continuum : $id · $(grep '^travaille_sur:' "$SESSIONS/open/$id/SESSION.md" | cut -d' ' -f2- | sort -u | paste -sd' ' -)" ;;
   clore)
     id=$(mon_dossier) || { echo "aucune session ouverte pour ce process" >&2; exit 1; }
@@ -418,6 +452,14 @@ case ${1:-} in
     echo "Session close : $id"
     statut_cmux "$id" ""
     "$(dirname "${BASH_SOURCE[0]}")/consolide.sh"
+    # signal flagrant : le pane peut être fermé ; le statut « scellée » de la barre latérale est purgé
+    # par la prochaine session ouverte dans l'espace de travail (statut_cmux)
+    if [ -d "$SESSIONS/sealed/$id" ]; then
+      printf '\n════════════════════════════════════════\n  ✅ SESSION SCELLÉE : %s\n  Rien en cours — tu peux fermer ce pane.\n════════════════════════════════════════\n' "$id"
+      statut_cmux "$id" "✅ scellée — à fermer" emblem-ok-symbolic
+    else
+      printf '\n════════════════════════════════════════\n  ✅ SESSION CLOSE : %s (fusion en attente, verrou occupé)\n  Rien en cours — tu peux fermer ce pane.\n════════════════════════════════════════\n' "$id"
+    fi
     a_consolider ;;   # seuil atteint → l'agent lance la boucle maintenant (AGENTS.md §3)
   verrou)
     case ${2:-} in

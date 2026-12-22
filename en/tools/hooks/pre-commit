@@ -7,16 +7,26 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 me=$(harness_pid 2>/dev/null) && my_fp=$(fingerprint "$me") || my_fp=""
-projects=$(git diff --cached --name-only | grep -oE '^[0-9]{2}_[^/]+' | sort -u)
+projects=$(git diff --cached --name-only | grep -oE '^[0-9]{2,}_[^/]+' | sort -u)
 # Project with its own repository nested in the vault (NN_Project/.git, core.hooksPath ../tools/hooks):
 # every commit there touches that project.
 top=$(cd "$(git rev-parse --show-toplevel)" && pwd -P)   # Windows: C:/… → /c/…, like ROOT
-if [ "$(dirname "$top")" = "$ROOT" ] && [[ $(basename "$top") =~ ^[0-9]{2}_ ]]; then
+if [ "$(dirname "$top")" = "$ROOT" ] && [[ $(basename "$top") =~ ^[0-9]{2,}_ ]]; then
   projects=$(basename "$top")
 fi
 [ -n "$projects" ] || exit 0
 
 refused=0
+# Project-specific guard: NN_Project/tools/guard-commit.sh receives the commit's files (one per
+# line on standard input) and refuses with a non-zero code. Run from the repository root.
+for p in $projects; do
+  g="$ROOT/$p/tools/guard-commit.sh"
+  [ -x "$g" ] || continue
+  if ! git diff --cached --name-only | "$g"; then
+    echo "Continuum pre-commit: guard for $p failed ($g)." >&2
+    refused=1
+  fi
+done
 for f in "$SESSIONS"/open/*/SESSION.md; do
   [ -f "$f" ] || continue
   fp=$(field fingerprint "$f")

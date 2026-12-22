@@ -30,12 +30,19 @@ Continuum ne devine pas l'environnement de mémoire : `outils/env.sh` le lit (va
 
 **Travail parallèle visible** : une recherche ou une sous-tâche longue peut s'ouvrir dans un pane voisin plutôt que dans un sous-agent invisible — l'utilisateur la regarde faire, et elle survit au contexte de l'agent. Hors multiplexeur : sous-agent comme avant.
 
+**Commandes communes à cmux et Herdr Core avec Herdr App**. Lancer `bash outils/pane-lancer.sh "<commande>"`
+et garder la cible affichée (`surface:N` ou `tN`). Utiliser `bash outils/pane.sh lire <cible>`,
+`bash outils/pane.sh envoyer <cible> "<consigne>"`, `bash outils/attendre-agent.sh <cible>` et
+`bash outils/pane.sh fermer <cible>`. Le lanceur signale un écran bloqué (code 3) ou un échec de lancement ou de lecture (code 2).
+Continuum détecte Herdr Core via `HC_TERMINAL_ID`. Le terminal doit appartenir à un espace Herdr App pour ouvrir un onglet visible.
+Herdr Core ne fournit pas l'identifiant de conversation que Continuum utilise pour retrouver une session après redémarrage.
+Ces commandes nécessitent Bash, Python 3 et `timeout` de GNU, ainsi que le multiplexeur choisi.
+
 | | Ouvrir un pane qui lance `<commande>` | Lire son écran | Lui écrire |
 |---|---|---|---|
 | **tmux** | `tmux split-window -h '<commande>'` (`-P -F '#{pane_id}'` pour récupérer l'id) | `tmux capture-pane -p -t %N` | `tmux send-keys -t %N '<texte>' Enter` |
 | **zellij** | `zellij run -d right -- <commande>` (rend l'id `terminal_N`) | `zellij action dump-screen -p terminal_N` | `zellij action write-chars` (pane ciblé : focus requis) |
 | **herdr** | `herdr pane split --pane $HERDR_PANE_ID …` (voir `herdr pane split --help`) | `herdr pane read <id>` | `herdr pane send-text <id> '<texte>'` |
-| **cmux** | `cmux new-split right --command '<commande>'` (rend `surface:N`) | `cmux read-screen --surface surface:N` | `cmux send --surface surface:N '<texte>'` puis `cmux send-key --surface surface:N enter` |
 | **screen** | `screen -X screen <commande>` (nouvelle fenêtre) | `screen -X hardcopy <fichier>` | `screen -X stuff '<texte>\n'` |
 
 **Règles du travail délégué** (agent lancé dans un autre pane, ou autre outil) :

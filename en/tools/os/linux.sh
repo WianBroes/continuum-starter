@@ -47,6 +47,7 @@ pane_of() {
   v=$(env_of "$1" HERDR_PANE_ID); [ -z "$v" ] || { echo "$v"; return; }
   v=$(env_of "$1" TMUX_PANE); [ -z "$v" ] || { echo "$v"; return; }
   v=$(env_of "$1" CMUX_SURFACE_ID); [ -z "$v" ] || { echo "cmux:$v"; return; }
+  v=$(env_of "$1" HC_TERMINAL_ID); [ -z "$v" ] || { echo "$v"; return; }
   v=$(env_of "$1" ZELLIJ_PANE_ID); [ -z "$v" ] || { echo "zellij:$v"; return; }
   v=$(env_of "$1" STY); [ -z "$v" ] || echo "screen:$v"
 }

@@ -12,7 +12,7 @@ git -C "$V" config user.name test && git -C "$V" config user.email test@local
 mkdir -p "$V/01_Exemple" "$V/02_Autre"; echo "# Exemple" > "$V/01_Exemple/CLAUDE.md"; echo "# Autre" > "$V/02_Autre/CLAUDE.md"
 printf '\n**[2020-01-01 00:00–00:01] fixture** — JETON-FIXTURE, entrée la plus ancienne.\n' >> "$V/BASE.md"
 git -C "$V" add 01_Exemple 02_Autre BASE.md && git -C "$V" commit -q --no-verify -m fixtures
-unset HERDR_PANE_ID TMUX_PANE CMUX_SURFACE_ID CMUX_WORKSPACE_ID CMUX_SOCKET_PATH ZELLIJ_PANE_ID STY TERMUX_VERSION CONTINUUM_FORCE_OS
+unset HC_TERMINAL_ID HC_SOCKET HERDR_PANE_ID TMUX_PANE CMUX_SURFACE_ID CMUX_WORKSPACE_ID CMUX_SOCKET_PATH ZELLIJ_PANE_ID STY TERMUX_VERSION CONTINUUM_FORCE_OS
 export CONTINUUM_VERROU_ATTENTE=30
 S=$V/sessions
 ok=0; ko=0
@@ -395,12 +395,13 @@ verifie "un process normal n'est pas signalé comme fork" '! grep -q "fork de la
 fi
 
 echo "T28 — détection de l'environnement : OS, Termux, multiplexeur (panes)"
-mx() { (unset HERDR_PANE_ID TMUX_PANE CMUX_SURFACE_ID ZELLIJ_PANE_ID STY; env "$@" bash -c '. "$0/outils/lib.sh"; . "$0/outils/env.sh"; multiplexeur_courant' "$V"); }
+mx() { (unset HC_TERMINAL_ID HC_SOCKET HERDR_PANE_ID TMUX_PANE CMUX_SURFACE_ID ZELLIJ_PANE_ID STY; env "$@" bash -c '. "$0/outils/lib.sh"; . "$0/outils/env.sh"; multiplexeur_courant' "$V"); }
 verifie "aucun multiplexeur : « aucun »" '[ "$(mx)" = aucun ]'
 verifie "tmux reconnu, avec son pane" '[ "$(mx TMUX_PANE=%7)" = "tmux %7" ]'
 verifie "zellij reconnu" '[ "$(mx ZELLIJ_PANE_ID=4)" = "zellij 4" ]'
 verifie "screen reconnu" '[ "$(mx STY=123.pts-0.h)" = "screen 123.pts-0.h" ]'
 verifie "cmux reconnu" '[ "$(mx CMUX_SURFACE_ID=abc-def)" = "cmux abc-def" ]'
+verifie "Herdr Core reconnu" '[ "$(mx HC_TERMINAL_ID=t7)" = "herdr-core t7" ]'
 verifie "herdr prioritaire sur tmux (tmux lancé dans un pane herdr)" '[ "$(mx HERDR_PANE_ID=w1:p2 TMUX_PANE=%7)" = "herdr w1:p2" ]'
 TX=$(harnais); PIDS+=("$TX")
 sortie=$(TMUX_PANE=%5 CONTINUUM_PID=$TX bash "$V/outils/session.sh" ouvrir claude 2>&1)
@@ -478,6 +479,46 @@ intactes() { awk 'length($0) == 1004 && /^L[0-9][0-9]:x+$/' "$f" | wc -l | tr -d
 verifie "50 lignes, toutes intactes" '[ "$(wc -l < "$f")" -eq 50 ] && [ "$(intactes)" = 50 ]' \
   'echo "lignes : $(wc -l < "$f"), intactes : $(intactes)"; echo "longueurs (nb × longueur) :"; awk "{print length}" "$f" | sort -n | uniq -c | head -8'
 fi
+
+if command -v python3 >/dev/null && command -v timeout >/dev/null; then
+echo "T32 — pane-lancer : démarré (0), écran bloquant signalé (3), lancement refusé (2)"
+FC=$V/.fauxcmux; printf '#!/usr/bin/env bash\ncase $1 in new-split) [ -n "${FAUX_REFUS:-}" ] && { echo refus; exit 1; }; echo "OK surface:42 pane:1 workspace:1";; read-screen) cat "$FAUX_ECRAN";; esac\n' > "$FC"; chmod +x "$FC"
+printf 'Claude Code\n> consigne\n' > "$V/.ecran-ok"; printf 'Do you trust the files in this folder?\nEnter to confirm\n' > "$V/.ecran-bloque"
+pl() { CMUX_BIN=$FC PANE_LANCER_DELAI=0 FAUX_ECRAN=$1 bash "$V/outils/pane-lancer.sh" x; }
+verifie "démarré → code 0 et commande d'attente" 'o=$(pl "$V/.ecran-ok"); [ $? = 0 ] && grep -q "attendre-agent.sh surface:42" <<< "$o"'
+verifie "écran de confiance → code 3, BLOQUÉ" 'o=$(pl "$V/.ecran-bloque"); [ $? = 3 ] && grep -q "BLOQUÉ" <<< "$o"'
+verifie "cmux refuse → code 2" 'FAUX_REFUS=1 pl "$V/.ecran-ok" >/dev/null 2>&1; [ $? = 2 ]'
+
+mkdir -p "$V/.fauxherdr"
+cat > "$V/.fauxherdr/hc" <<'EOF'
+#!/usr/bin/env bash
+case $1 in
+  get) printf '{"labels":{%s}}\n' "${FAUX_LABEL:-}" ;;
+  run) [[ " $* " == *' --label herdr.space=essai '* ]] || exit 1
+       echo '{"address":"t42"}' ;;
+  read) cat "$FAUX_ECRAN" ;;
+  wait) printf '%s\n' "$FAUX_ATTENTE" ;;
+  send|kill|rm) echo "$*" ;;
+esac
+EOF
+cat > "$V/.fauxherdr/herdr-app" <<'EOF'
+#!/usr/bin/env bash
+if [ -n "${FAUX_APP:-}" ]; then printf '%s\n' "$FAUX_APP"; else echo '{"spaces":[]}'; fi
+EOF
+chmod +x "$V/.fauxherdr/"{hc,herdr-app}
+FAUX_LABEL='"herdr.space":"essai"'
+ph() { PATH="$V/.fauxherdr:$PATH" HC_TERMINAL_ID=t1 PANE_LANCER_DELAI=0 FAUX_LABEL=$FAUX_LABEL FAUX_ECRAN=$1 bash "$V/outils/pane-lancer.sh" x; }
+verifie "herdr visible → même commande d’attente" 'o=$(ph "$V/.ecran-ok"); [ $? = 0 ] && grep -q "attendre-agent.sh t42" <<< "$o"'
+verifie "herdr bloqué → code 3" 'ph "$V/.ecran-bloque" >/dev/null; [ $? = 3 ]'
+FAUX_APP_PRESENT='{"spaces":[{"id":"essai","tabs":[{"terminals":[{"terminal":"t1"}]}]}]}'
+verifie "herdr sans label retrouve son espace dans l’app" 'FAUX_LABEL="" FAUX_APP=$FAUX_APP_PRESENT ph "$V/.ecran-ok" >/dev/null'
+verifie "herdr sans espace → code 2" 'FAUX_LABEL="" ph "$V/.ecran-ok" >/dev/null 2>&1; [ $? = 2 ]'
+verifie "herdr écran illisible → code 2, aucune annonce de démarrage" 'o=$(ph "$V/.introuvable" 2>&1); [ $? = 2 ] && ! grep -q "Démarré" <<< "$o"'
+verifie "cmux écran illisible → code 2" 'pl "$V/.introuvable" >/dev/null 2>&1; [ $? = 2 ]'
+verifie "attente herdr terminée → code 0" 'PATH="$V/.fauxherdr:$PATH" FAUX_ATTENTE=\{\"ended\":true\} bash "$V/outils/attendre-agent.sh" t42 2'
+verifie "attente herdr expirée → code 124" 'PATH="$V/.fauxherdr:$PATH" FAUX_ATTENTE=\{\"reason\":\"timeout\"\} bash "$V/outils/attendre-agent.sh" t42 2; [ $? = 124 ]'
+verifie "consigne envoyée au terminal herdr explicite" 'PATH="$V/.fauxherdr:$PATH" bash "$V/outils/pane.sh" envoyer t42 "deux mots" | grep -qx "send t42 deux mots"'
+else saute "les commandes de pane nécessitent Python 3 et GNU timeout"; fi
 
 echo
 echo "Résultat : $ok OK, $ko KO"

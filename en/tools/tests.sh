@@ -16,7 +16,7 @@ git -C "$V" init -q && git -C "$V" config user.name test && git -C "$V" config u
 mkdir -p "$V/01_Example" "$V/02_Other"; echo "# Example" > "$V/01_Example/CLAUDE.md"; echo "# Other" > "$V/02_Other/CLAUDE.md"
 printf '\n**[2020-01-01 00:00–00:01] fixture** — TOKEN-FIXTURE, oldest entry.\n' >> "$V/BASE.md"
 git -C "$V" add -A && git -C "$V" commit -q --no-verify -m fixtures
-unset HERDR_PANE_ID TMUX_PANE CMUX_SURFACE_ID CMUX_WORKSPACE_ID CMUX_SOCKET_PATH ZELLIJ_PANE_ID STY TERMUX_VERSION CONTINUUM_FORCE_OS
+unset HC_TERMINAL_ID HC_SOCKET HERDR_PANE_ID TMUX_PANE CMUX_SURFACE_ID CMUX_WORKSPACE_ID CMUX_SOCKET_PATH ZELLIJ_PANE_ID STY TERMUX_VERSION CONTINUUM_FORCE_OS
 export CONTINUUM_LOCK_WAIT=30
 S=$V/sessions
 ok=0; ko=0
@@ -397,12 +397,13 @@ check "a normal process is not reported as a fork" '! grep -q "fork of conversat
 fi
 
 echo "T28 — environment detection: OS, Termux, multiplexer (panes)"
-mx() { (unset HERDR_PANE_ID TMUX_PANE CMUX_SURFACE_ID ZELLIJ_PANE_ID STY; env "$@" bash -c '. "$0/tools/lib.sh"; . "$0/tools/env.sh"; current_multiplexer' "$V"); }
+mx() { (unset HC_TERMINAL_ID HC_SOCKET HERDR_PANE_ID TMUX_PANE CMUX_SURFACE_ID ZELLIJ_PANE_ID STY; env "$@" bash -c '. "$0/tools/lib.sh"; . "$0/tools/env.sh"; current_multiplexer' "$V"); }
 check "no multiplexer: « none »" '[ "$(mx)" = none ]'
 check "tmux recognised, with its pane" '[ "$(mx TMUX_PANE=%7)" = "tmux %7" ]'
 check "zellij recognised" '[ "$(mx ZELLIJ_PANE_ID=4)" = "zellij 4" ]'
 check "screen recognised" '[ "$(mx STY=123.pts-0.h)" = "screen 123.pts-0.h" ]'
 check "cmux recognised" '[ "$(mx CMUX_SURFACE_ID=abc-def)" = "cmux abc-def" ]'
+check "Herdr Core detected" '[ "$(mx HC_TERMINAL_ID=t7)" = "herdr-core t7" ]'
 check "herdr takes priority over tmux (tmux launched inside a herdr pane)" '[ "$(mx HERDR_PANE_ID=w1:p2 TMUX_PANE=%7)" = "herdr w1:p2" ]'
 TX=$(harness); PIDS+=("$TX")
 out=$(TMUX_PANE=%5 CONTINUUM_PID=$TX bash "$V/tools/session.sh" open claude 2>&1)
@@ -480,6 +481,46 @@ intact() { awk 'length($0) == 1004 && /^L[0-9][0-9]:x+$/' "$f" | wc -l | tr -d '
 check "50 lines, all intact" '[ "$(wc -l < "$f")" -eq 50 ] && [ "$(intact)" = 50 ]' \
   'echo "lines: $(wc -l < "$f"), intact: $(intact)"; echo "lengths (count × length):"; awk "{print length}" "$f" | sort -n | uniq -c | head -8'
 fi
+
+if command -v python3 >/dev/null && command -v timeout >/dev/null; then
+echo "T32 — pane launch, read, send and wait"
+FC=$V/.fauxcmux; printf '#!/usr/bin/env bash\ncase $1 in new-split) [ -n "${FAUX_REFUS:-}" ] && { echo refus; exit 1; }; echo "OK surface:42 pane:1 workspace:1";; read-screen) cat "$FAUX_ECRAN";; esac\n' > "$FC"; chmod +x "$FC"
+printf 'Claude Code\n> consigne\n' > "$V/.ecran-ok"; printf 'Do you trust the files in this folder?\nEnter to confirm\n' > "$V/.ecran-bloque"
+pl() { CMUX_BIN=$FC PANE_LANCER_DELAI=0 FAUX_ECRAN=$1 bash "$V/tools/pane-launch.sh" x; }
+check "started → status 0 and wait command" 'o=$(pl "$V/.ecran-ok"); [ $? = 0 ] && grep -q "wait-agent.sh surface:42" <<< "$o"'
+check "trust prompt → status 3, BLOCKED" 'o=$(pl "$V/.ecran-bloque"); [ $? = 3 ] && grep -q "BLOCKED" <<< "$o"'
+check "cmux launch failure → status 2" 'FAUX_REFUS=1 pl "$V/.ecran-ok" >/dev/null 2>&1; [ $? = 2 ]'
+
+mkdir -p "$V/.fauxherdr"
+cat > "$V/.fauxherdr/hc" <<'EOF'
+#!/usr/bin/env bash
+case $1 in
+  get) printf '{"labels":{%s}}\n' "${FAUX_LABEL:-}" ;;
+  run) [[ " $* " == *' --label herdr.space=essai '* ]] || exit 1
+       echo '{"address":"t42"}' ;;
+  read) cat "$FAUX_ECRAN" ;;
+  wait) printf '%s\n' "$FAUX_ATTENTE" ;;
+  send|kill|rm) echo "$*" ;;
+esac
+EOF
+cat > "$V/.fauxherdr/herdr-app" <<'EOF'
+#!/usr/bin/env bash
+if [ -n "${FAUX_APP:-}" ]; then printf '%s\n' "$FAUX_APP"; else echo '{"spaces":[]}'; fi
+EOF
+chmod +x "$V/.fauxherdr/"{hc,herdr-app}
+FAUX_LABEL='"herdr.space":"essai"'
+ph() { PATH="$V/.fauxherdr:$PATH" HC_TERMINAL_ID=t1 PANE_LANCER_DELAI=0 FAUX_LABEL=$FAUX_LABEL FAUX_ECRAN=$1 bash "$V/tools/pane-launch.sh" x; }
+check "visible Herdr pane → same wait command" 'o=$(ph "$V/.ecran-ok"); [ $? = 0 ] && grep -q "wait-agent.sh t42" <<< "$o"'
+check "blocked Herdr pane → status 3" 'ph "$V/.ecran-bloque" >/dev/null; [ $? = 3 ]'
+FAUX_APP_PRESENT='{"spaces":[{"id":"essai","tabs":[{"terminals":[{"terminal":"t1"}]}]}]}'
+check "Herdr resolves the app space without a label" 'FAUX_LABEL="" FAUX_APP=$FAUX_APP_PRESENT ph "$V/.ecran-ok" >/dev/null'
+check "no Herdr App space → status 2" 'FAUX_LABEL="" ph "$V/.ecran-ok" >/dev/null 2>&1; [ $? = 2 ]'
+check "failed Herdr read → status 2 with no startup notice" 'o=$(ph "$V/.introuvable" 2>&1); [ $? = 2 ] && ! grep -q "Started" <<< "$o"'
+check "failed cmux read → status 2" 'pl "$V/.introuvable" >/dev/null 2>&1; [ $? = 2 ]'
+check "Herdr wait complete → status 0" 'PATH="$V/.fauxherdr:$PATH" FAUX_ATTENTE=\{\"ended\":true\} bash "$V/tools/wait-agent.sh" t42 2'
+check "Herdr wait timed out → status 124" 'PATH="$V/.fauxherdr:$PATH" FAUX_ATTENTE=\{\"reason\":\"timeout\"\} bash "$V/tools/wait-agent.sh" t42 2; [ $? = 124 ]'
+check "prompt sent to the requested Herdr terminal" 'PATH="$V/.fauxherdr:$PATH" bash "$V/tools/pane.sh" send t42 "deux mots" | grep -qx "send t42 deux mots"'
+else skip "pane commands require Python 3 and GNU timeout"; fi
 
 echo
 echo "Result: $ok OK, $ko KO"

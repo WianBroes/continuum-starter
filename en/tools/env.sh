@@ -9,6 +9,7 @@ current_multiplexer() {
   if [ -n "${HERDR_PANE_ID:-}" ]; then echo "herdr $HERDR_PANE_ID"
   elif [ -n "${TMUX_PANE:-}" ]; then echo "tmux $TMUX_PANE"
   elif [ -n "${CMUX_SURFACE_ID:-}" ]; then echo "cmux $CMUX_SURFACE_ID"
+  elif [ -n "${HC_TERMINAL_ID:-}" ]; then echo "herdr-core $HC_TERMINAL_ID"
   elif [ -n "${ZELLIJ_PANE_ID:-}" ]; then echo "zellij $ZELLIJ_PANE_ID"
   elif [ -n "${STY:-}" ]; then echo "screen $STY"
   else echo none; fi
@@ -17,7 +18,7 @@ current_multiplexer() {
 # current_pane — same format as pane_of (OS layer): raw id for herdr and tmux, « type:id » for the others, « none »
 current_pane() {
   local mx; mx=$(current_multiplexer)
-  case ${mx%% *} in none) echo none ;; herdr|tmux) echo "${mx#* }" ;; *) echo "${mx%% *}:${mx#* }" ;; esac
+  case ${mx%% *} in none) echo none ;; herdr|herdr-core|tmux) echo "${mx#* }" ;; *) echo "${mx%% *}:${mx#* }" ;; esac
 }
 
 # environment_os — readable name: linux, macos, windows, termux, android (proot or other, without Termux)
@@ -46,7 +47,7 @@ environment_detail() {
   mx=$(current_multiplexer); os=$(environment_os)
   echo "System       : $os ($(uname -s) $(uname -r), $(uname -m)), bash $BASH_VERSION"
   if [ "$mx" = none ]; then echo "Panes        : none"; else echo "Panes        : ${mx%% *}, pane ${mx#* }"; fi
-  echo "Multiplexers installed: $(available herdr cmux tmux zellij screen | sed 's/^$/none/')"
+  echo "Multiplexers installed: $(available herdr hc cmux tmux zellij screen | sed 's/^$/none/')"
   echo "Tools        : $(available git ps pgrep timeout flock awk sed ssh systemctl gh | sed 's/^$/—/')"
   [ -z "${SSH_CONNECTION:-}" ] || echo "SSH session  : yes (remote machine)"
   case $os in
@@ -67,8 +68,8 @@ Android may kill Termux in the background: termux-wake-lock keeps the processor 
       w="$w
 Android without Termux (proot?): /proc may be restricted — if « Harness PID not found », set CONTINUUM_PID." ;;
   esac
-  [ "${mx%% *}" = none ] && [ "$(available tmux zellij herdr cmux)" != "" ] &&
+  [ "${mx%% *}" = none ] && [ "$(available tmux zellij herdr hc cmux)" != "" ] &&
     w="$w
-No pane here, but a multiplexer is installed ($(available herdr cmux tmux zellij)): visible parallel work is possible by launching the agent inside it (protocols/environment.md)."
+No pane here, but a multiplexer is installed ($(available herdr hc cmux tmux zellij)): visible parallel work is possible by launching the agent inside it (protocols/environment.md)."
   [ -z "$w" ] || printf 'Remarks:%s\n' "$w"
 }

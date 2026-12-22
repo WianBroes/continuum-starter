@@ -121,7 +121,14 @@ messages() {
 # statut_cmux <id> <texte> — texte vide : retire le statut.
 statut_cmux() {
   local c=${CONTINUUM_CMUX:-cmux} surf ws sock
-  surf=$(env_de "$MOI_PID" CMUX_SURFACE_ID); [ -n "$surf" ] && command -v "$c" >/dev/null || return 0
+  surf=$(env_de "$MOI_PID" CMUX_SURFACE_ID)
+  if [ -z "$surf" ] && [ -n "${HC_TERMINAL_ID:-}" ] && command -v hc >/dev/null; then
+    if [ -n "$2" ]; then
+      timeout 3 hc label "$HC_TERMINAL_ID" "continuum=$1" >/dev/null 2>&1 || true
+    fi
+    return 0
+  fi
+  [ -n "$surf" ] && command -v "$c" >/dev/null || return 0
   sock=$(env_de "$MOI_PID" CMUX_SOCKET_PATH); ws=$(env_de "$MOI_PID" CMUX_WORKSPACE_ID)
   [ -n "$ws" ] || ws=$(timeout 3 "$c" ${sock:+--socket "$sock"} --json list-surfaces 2>/dev/null |
     awk -v s="$surf" '/"uuid"/ {u = index($0, s) > 0} u && /"workspace_uuid"/ {sub(/.*: *"/, ""); sub(/".*/, ""); print; exit}') || true
@@ -172,6 +179,7 @@ conversation() {
         sed -n 's/.*"checkpoint_id": *"\([^"]*\)".*/\1/p' | head -1; } || true
     return 0
   fi
+  [[ $pane =~ ^t[0-9]+$ ]] && return 0
   command -v "${CONTINUUM_HERDR:-herdr}" >/dev/null || return 0
   { timeout 3 "${CONTINUUM_HERDR:-herdr}" agent get "$pane" 2>/dev/null |
       grep -o '"agent_session":{[^}]*}' | sed -n 's/.*"value":"\([^"]*\)".*/\1/p' | head -1; } || true

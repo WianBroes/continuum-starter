@@ -30,12 +30,19 @@ Continuum does not guess the environment from memory: `tools/env.sh` reads it (e
 
 **Visible parallel work**: a search or a long sub-task can open in a neighbouring pane rather than in an invisible sub-agent — the user watches it work, and it outlives the agent's context. Outside a multiplexer: sub-agent as before.
 
+**Shared commands for cmux and Herdr Core with Herdr App**. Run `bash tools/pane-launch.sh "<command>"`
+and keep the target it prints (`surface:N` or `tN`). Use `bash tools/pane.sh read <target>`,
+`bash tools/pane.sh send <target> "<prompt>"`, `bash tools/wait-agent.sh <target>` and
+`bash tools/pane.sh close <target>`. The launcher reports a blocked prompt (exit 3) or a failed launch/read (exit 2).
+Herdr Core is detected via `HC_TERMINAL_ID`. Its terminal must belong to a Herdr App space for a visible launch.
+Herdr Core does not provide the agent conversation identifier used to reattach a session after reboot.
+These commands require Bash, Python 3 and GNU `timeout`, plus the chosen multiplexer.
+
 | | Open a pane running `<command>` | Read its screen | Write to it |
 |---|---|---|---|
 | **tmux** | `tmux split-window -h '<command>'` (`-P -F '#{pane_id}'` to get the id) | `tmux capture-pane -p -t %N` | `tmux send-keys -t %N '<text>' Enter` |
 | **zellij** | `zellij run -d right -- <command>` (returns the id `terminal_N`) | `zellij action dump-screen -p terminal_N` | `zellij action write-chars` (targeted pane: focus required) |
 | **herdr** | `herdr pane split --pane $HERDR_PANE_ID …` (see `herdr pane split --help`) | `herdr pane read <id>` | `herdr pane send-text <id> '<text>'` |
-| **cmux** | `cmux new-split right --command '<command>'` (returns `surface:N`) | `cmux read-screen --surface surface:N` | `cmux send --surface surface:N '<text>'` then `cmux send-key --surface surface:N enter` |
 | **screen** | `screen -X screen <command>` (new window) | `screen -X hardcopy <file>` | `screen -X stuff '<text>\n'` |
 
 **Rules for delegated work** (agent launched in another pane, or another tool):
